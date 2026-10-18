@@ -1,6 +1,7 @@
 import asyncio
 import json
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from rag_system import app
@@ -36,6 +37,25 @@ class QueryProgressTests(unittest.TestCase):
         events = asyncio.run(consume())
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0]["type"], "result")
+
+    def test_stream_does_not_publish_results_completed_after_deadline(self):
+        clock = [100.0]
+
+        def completed_late(*args, **kwargs):
+            clock[0] = 101.0
+            return "late answer", []
+
+        async def consume():
+            with patch.object(app, "collection", object()), patch.object(app, "QUERY_TIMEOUT_SECONDS", 0.5), patch.object(
+                app, "query_rag", side_effect=completed_late
+            ), patch.object(app, "time", SimpleNamespace(monotonic=lambda: clock[0])):
+                response = await app.stream_query(app.QueryRequest(query="papers about quantum computing"))
+                return [json.loads(chunk) async for chunk in response.body_iterator]
+
+        events = asyncio.run(consume())
+        self.assertEqual(events[-1]["type"], "error")
+        self.assertIn("too long", events[-1]["message"])
+        self.assertFalse(any(event["type"] == "result" for event in events))
 
 
 if __name__ == "__main__":

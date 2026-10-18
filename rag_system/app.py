@@ -167,6 +167,10 @@ async def post_query(req: QueryRequest):
         answer, sources = await asyncio.wait_for(
             asyncio.shield(future), timeout=max(0.1, deadline - time.monotonic())
         )
+        # A delayed event loop may observe completion and the timeout together.
+        # Enforce the actual deadline even when wait_for returns a result.
+        if time.monotonic() >= deadline:
+            raise HTTPException(status_code=504, detail="Research query took too long. Please try a more specific question.")
         return to_jsonable({"answer": answer, "sources": sources})
     except asyncio.TimeoutError:
         raise HTTPException(status_code=504, detail="Research query took too long. Please try a more specific question.")
@@ -245,6 +249,9 @@ async def stream_query(req: QueryRequest):
             try:
                 event = await asyncio.wait_for(queue.get(), timeout=max(0.1, deadline - time.monotonic()))
             except asyncio.TimeoutError:
+                yield line({"type": "error", "message": "This search is taking too long. Please try a more specific question."})
+                return
+            if time.monotonic() >= deadline:
                 yield line({"type": "error", "message": "This search is taking too long. Please try a more specific question."})
                 return
             yield line(event)

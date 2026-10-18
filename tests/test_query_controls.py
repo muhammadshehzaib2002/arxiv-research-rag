@@ -1,6 +1,7 @@
 import asyncio
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from rag_system import app, query_rag
@@ -62,6 +63,23 @@ class QueryControlsTests(unittest.TestCase):
                 self.assertEqual(caught.exception.status_code, 504)
                 self.assertIn("too long", caught.exception.detail)
                 await asyncio.sleep(0.11)
+
+        asyncio.run(request())
+
+    def test_completed_result_after_deadline_is_still_a_timeout(self):
+        clock = [100.0]
+
+        def completed_late(*args, **kwargs):
+            clock[0] = 101.0
+            return "late answer", []
+
+        async def request():
+            with patch.object(app, "collection", object()), patch.object(app, "QUERY_TIMEOUT_SECONDS", 0.5), patch.object(
+                app, "query_rag", side_effect=completed_late
+            ), patch.object(app, "time", SimpleNamespace(monotonic=lambda: clock[0])):
+                with self.assertRaises(app.HTTPException) as caught:
+                    await app.post_query(app.QueryRequest(query="papers about quantum computing"))
+                self.assertEqual(caught.exception.status_code, 504)
 
         asyncio.run(request())
 
