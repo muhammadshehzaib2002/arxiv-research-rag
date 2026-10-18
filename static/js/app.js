@@ -3,7 +3,7 @@ import { showToast } from "./utils/helpers.js";
 
 // Import Web Components to register them
 import "./components/RagSidebar.js";
-import "./components/RagChat.js?v=20261010-progress";
+import "./components/RagChat.js?v=20261018-history";
 import "./components/RagSources.js";
 import "./components/RagEvaluation.js";
 
@@ -13,6 +13,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const chat = document.querySelector("rag-chat");
     const evaluation = document.querySelector("rag-evaluation");
     const sourcesPanel = document.querySelector("rag-sources");
+    const chatHistory = [];
+    let queryInFlight = false;
 
     // Initial Fetch & Render
     loadCorpus(sidebar);
@@ -54,8 +56,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Coordinate Query Submissions
     chat.addEventListener("query-submit", async (e) => {
+        if (queryInFlight) return;
         const queryText = e.detail.query;
         const activeFilters = sidebar.getFilters();
+        queryInFlight = true;
+        chat.setBusy(true);
 
         // 1. Append User Bubble & AI Loading Bubble
         chat.appendMessage(queryText, "user");
@@ -80,7 +85,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 query: queryText,
                 paper_id: activeFilters.paperId,
                 published_after: activeFilters.publishedAfter,
-                min_pages: activeFilters.minPages
+                min_pages: activeFilters.minPages,
+                chat_history: chatHistory.map(message => ({ ...message }))
             }, (stage) => {
                 currentStage = stage;
                 if (progressMessages[stage]) chat.updateLoadingStatus(loadingId, progressMessages[stage]);
@@ -91,6 +97,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
             // 4. Render AI response and associated sources
             chat.appendMessage(response.answer, "ai");
+            // Keep three completed turns in memory. Bound each message so history
+            // stays within the API's message and request-body limits.
+            chatHistory.push(
+                { role: "user", content: Array.from(queryText).slice(0, 2000).join("") },
+                { role: "assistant", content: Array.from(response.answer).slice(0, 2000).join("") }
+            );
+            chatHistory.splice(0, Math.max(0, chatHistory.length - 6));
             chat.updateSourceBadgeCount(response.sources ? response.sources.length : 0);
             sourcesPanel.setSources(response.sources || []);
 
@@ -101,6 +114,8 @@ document.addEventListener("DOMContentLoaded", () => {
             showToast("Failed to run RAG query", "error");
         } finally {
             clearTimeout(slowSearchTimer);
+            queryInFlight = false;
+            chat.setBusy(false);
         }
     });
 

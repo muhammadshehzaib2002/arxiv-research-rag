@@ -132,6 +132,7 @@ Existing embeddings cannot recover page positions that were discarded. To migrat
 
 ## Change Log & Execution History
 
+- [2026-10-18] Sent bounded recent conversation history with browser queries, retained completed turns without request errors, and prevented overlapping submissions so follow-up questions preserve context.
 - [2026-10-18] Enforced query deadlines after asynchronous completion and before streaming events so a delayed event loop cannot return results past the timeout; added deterministic regression coverage.
 - [2026-10-18] Preserved PDF page/block/table provenance, added optional OCR and visual transcription with explicit coverage warnings, linked citations to source pages, staged paper records without rewriting the large corpus, and added refresh/migration support.
 - [2026-10-18] Added request-correlated structured events, protected operational metrics and error alerts, generation token/configured-cost accounting, and bounded retry/fallback models under the request deadline.

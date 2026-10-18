@@ -93,6 +93,7 @@ class RagChat extends HTMLElement {
     }
 
     handleQuerySubmit() {
+        if (this.isBusy) return;
         const chatInput = this.querySelector("#chat-input");
         const query = chatInput.value.trim();
         if (!query) return;
@@ -117,6 +118,13 @@ class RagChat extends HTMLElement {
         const chatInput = this.querySelector("#chat-input");
         chatInput.value = "";
         chatInput.style.height = "auto";
+    }
+
+    setBusy(busy) {
+        this.isBusy = busy;
+        this.querySelector("#chat-input").disabled = busy;
+        this.querySelector("#send-btn").disabled = busy;
+        this.querySelector("#chat-form").setAttribute("aria-busy", String(busy));
     }
 
     /**
