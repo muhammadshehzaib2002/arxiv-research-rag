@@ -25,12 +25,24 @@ function requestAccessToken() {
 
 async function apiFetch(url, options = {}) {
     const headers = new Headers(options.headers || {});
-    if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
+    const requestToken = accessToken;
+    if (requestToken) headers.set("Authorization", `Bearer ${requestToken}`);
     let response = await fetch(url, { ...options, headers });
     if (response.status === 401) {
-        accessToken = await requestAccessToken();
+        // Another startup request may already have completed the shared login.
+        if (accessToken === requestToken) accessToken = await requestAccessToken();
         headers.set("Authorization", `Bearer ${accessToken}`);
         response = await fetch(url, { ...options, headers });
+    }
+    if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        const detail = typeof body?.detail === "string" ? body.detail : `API request failed (${response.status}).`;
+        const message = response.status === 503 && detail === "Hosted API access requires RAG_API_TOKEN."
+            ? "Hosted access is not configured. Set RAG_API_TOKEN on the server and restart the service."
+            : detail;
+        const error = new Error(message);
+        error.status = response.status;
+        throw error;
     }
     return response;
 }
@@ -46,10 +58,6 @@ async function apiFetch(url, options = {}) {
 export async function fetchPapers() {
     console.log("📡 API: Fetching research papers corpus...");
     const response = await apiFetch("/api/papers");
-    if (!response.ok) {
-        console.error("❌ API: Failed to fetch papers list");
-        throw new Error("Failed to fetch papers list");
-    }
     const data = await response.json();
     console.log("✅ API: Papers list retrieved. Count:", data.length);
     return data;
@@ -62,10 +70,6 @@ export async function fetchPapers() {
 export async function fetchStats() {
     console.log("📡 API: Fetching database statistics...");
     const response = await apiFetch("/api/stats");
-    if (!response.ok) {
-        console.error("❌ API: Failed to fetch database stats");
-        throw new Error("Failed to fetch database stats");
-    }
     const data = await response.json();
     console.log("✅ API: Database stats retrieved:", data);
     return data;
@@ -83,12 +87,6 @@ export async function queryRAG(queryParams, onProgress = () => {}) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(queryParams)
     });
-
-    if (!response.ok) {
-        const errBody = await response.json().catch(() => ({}));
-        console.error("❌ API: RAG query execution failed:", errBody);
-        throw new Error(errBody.detail || "Server failed to query RAG database");
-    }
 
     if (!response.body) {
         throw new Error("Your browser cannot show live search progress. Please try an updated browser.");
@@ -135,10 +133,6 @@ export async function queryRAG(queryParams, onProgress = () => {}) {
 export async function fetchLatestEval() {
     console.log("📡 API: Requesting latest evaluation report...");
     const response = await apiFetch("/api/eval/latest");
-    if (!response.ok) {
-        console.error("❌ API: Failed to fetch latest evaluation results");
-        throw new Error("Failed to fetch latest evaluation results");
-    }
     const data = await response.json();
     console.log("✅ API: Latest eval report received:", data);
     return data;
@@ -151,10 +145,6 @@ export async function fetchLatestEval() {
 export async function fetchEvalHistory() {
     console.log("📡 API: Requesting evaluation history timeline...");
     const response = await apiFetch("/api/eval/history");
-    if (!response.ok) {
-        console.error("❌ API: Failed to fetch evaluation history");
-        throw new Error("Failed to fetch evaluation history");
-    }
     const data = await response.json();
     console.log("✅ API: Eval history timeline received. Runs count:", data.length);
     return data;
@@ -170,11 +160,6 @@ export async function runEval() {
         method: "POST",
         headers: { "Content-Type": "application/json" }
     });
-    if (!response.ok) {
-        const errBody = await response.json().catch(() => ({}));
-        console.error("❌ API: Evaluation suite execution failed:", errBody);
-        throw new Error(errBody.detail || "Failed to execute evaluation suite");
-    }
     const data = await response.json();
     console.log("✅ API: Live evaluation suite completed. Summary scores:", {
         faithfulness: data.faithfulness,

@@ -1,5 +1,5 @@
 import { escapeHTML } from "../utils/helpers.js";
-import { fetchLatestEval, fetchEvalHistory, runEval } from "../services/api.js";
+import { fetchLatestEval, fetchEvalHistory, runEval } from "../services/api.js?v=20261019-auth";
 import { showToast } from "../utils/helpers.js";
 
 /**

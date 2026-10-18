@@ -1,11 +1,11 @@
-import { fetchPapers, fetchStats, queryRAG } from "./services/api.js?v=20261010-progress";
+import { fetchPapers, fetchStats, queryRAG } from "./services/api.js?v=20261019-auth";
 import { showToast } from "./utils/helpers.js";
 
 // Import Web Components to register them
 import "./components/RagSidebar.js";
 import "./components/RagChat.js?v=20261018-history";
 import "./components/RagSources.js";
-import "./components/RagEvaluation.js";
+import "./components/RagEvaluation.js?v=20261019-auth";
 
 document.addEventListener("DOMContentLoaded", () => {
     // Select Web Components
@@ -145,6 +145,6 @@ async function loadCorpus(sidebarComponent) {
         }
     } catch (err) {
         console.error("Error loading papers list:", err);
-        showToast("Error loading indexed corpus", "error");
+        showToast(err.message || "Error loading indexed corpus", "error");
     }
 }

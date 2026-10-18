@@ -6,7 +6,7 @@ const helpers = moduleUrl(await readFile(new URL("../static/js/utils/helpers.js"
 const api = moduleUrl("export const fetchLatestEval=()=>{}, fetchEvalHistory=()=>{}, runEval=()=>{};");
 let source = await readFile(new URL("../static/js/components/RagEvaluation.js", import.meta.url), "utf8");
 source = source.replaceAll('"../utils/helpers.js"', JSON.stringify(helpers))
-    .replaceAll('"../services/api.js"', JSON.stringify(api));
+    .replace(/"\.\.\/services\/api\.js[^\"]*"/, JSON.stringify(api));
 globalThis.HTMLElement = class {};
 globalThis.window = {};
 globalThis.customElements = { define() {} };
