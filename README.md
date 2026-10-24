@@ -1,5 +1,7 @@
 # arXiv Research RAG Pipeline
 
+Source repository: [GitLab](https://gitlab.com/muhammadshehzaib/arxiv-research-rag), branch `main`.
+
 A lightweight toolset for fetching papers from arXiv, downloading their PDFs, extracting text, and generating chunked datasets for Retrieval-Augmented Generation (RAG) applications.
 
 This repository provides twin implementations in **JavaScript (Node.js/Bun)** and **Python** to fit into any stack.
@@ -136,6 +138,7 @@ Existing embeddings cannot recover page positions that were discarded. To migrat
 
 ## Change Log & Execution History
 
+- [2026-10-25] Moved the canonical repository to GitLab on main, preserved the full project history and GitLab initialization commit, and retained the previous GitHub remote as a backup reference.
 - [2026-10-25] Added public research/chat access with token-protected administration, deferred evaluation requests until its view opens, styled accessible login dialogs, and retained public API rate/body limits with regression coverage.
 - [2026-10-19] Exposed hosted-access configuration errors in the UI, shared token login across chat and evaluation, avoided duplicate prompts from concurrent unauthorized requests, and documented the server-side token/recreation fix for hosted 503 responses.
 - [2026-10-18] Sent bounded recent conversation history with browser queries, retained completed turns without request errors, and prevented overlapping submissions so follow-up questions preserve context.
