@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { helpersUrl as helpers } from "./browser_modules.mjs";
 
 const moduleUrl = text => `data:text/javascript;base64,${Buffer.from(text).toString("base64")}`;
-const helpers = moduleUrl(await readFile(new URL("../static/js/utils/helpers.js", import.meta.url), "utf8"));
 const api = moduleUrl("export const fetchLatestEval=()=>{}, fetchEvalHistory=()=>{}, runEval=()=>{};");
 let source = await readFile(new URL("../static/js/components/RagEvaluation.js", import.meta.url), "utf8");
-source = source.replaceAll('"../utils/helpers.js"', JSON.stringify(helpers))
+source = source.replace(/"\.\.\/utils\/helpers\.js[^\"]*"/g, JSON.stringify(helpers))
     .replace(/"\.\.\/services\/api\.js[^\"]*"/, JSON.stringify(api));
 globalThis.HTMLElement = class {};
 globalThis.window = {};

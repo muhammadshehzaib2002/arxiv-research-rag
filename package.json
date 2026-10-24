@@ -1,5 +1,14 @@
 {
+  "scripts": {
+    "vendor:sync": "node scripts/sync_frontend_vendor.mjs",
+    "test:ui": "node --test tests/test_*.mjs"
+  },
   "dependencies": {
+    "katex": "0.19.1",
+    "markdown-it": "15.0.3",
     "pdf-parse": "1.1.1"
+  },
+  "devDependencies": {
+    "jsdom": "29.1.1"
   }
 }

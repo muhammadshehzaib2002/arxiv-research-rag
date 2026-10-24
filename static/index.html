@@ -7,16 +7,20 @@
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
     <!-- Custom Style -->
-    <link rel="stylesheet" href="/static/style.css?v=20261025-public">
+    <link rel="stylesheet" href="/static/vendor/katex.min.css?v=0.19.1">
+    <link rel="stylesheet" href="/static/style.css?v=20261025-reading">
 </head>
 <body>
     <div class="app-container">
+        <button id="toggle-filters-btn" class="btn mobile-filters" aria-label="Open navigation and filters" aria-expanded="false" aria-controls="research-filters">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
         <!-- Sidebar Custom Web Component -->
-        <rag-sidebar class="sidebar"></rag-sidebar>
+        <rag-sidebar id="research-filters" class="sidebar"></rag-sidebar>
 
         <!-- Main Chat Area Custom Web Component -->
         <rag-chat class="chat-container"></rag-chat>
@@ -29,6 +33,6 @@
     </div>
 
     <!-- Main Logic - ES Modules Entrypoint -->
-    <script type="module" src="/static/js/app.js?v=20261025-public"></script>
+    <script type="module" src="/static/js/app.js?v=20261025-reading"></script>
 </body>
 </html>

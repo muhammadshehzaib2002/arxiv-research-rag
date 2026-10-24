@@ -2,6 +2,8 @@
 
 Source repository: [GitLab](https://gitlab.com/muhammadshehzaib/arxiv-research-rag), branch `main`.
 
+The browser renders answers with pinned, self-hosted Markdown and math assets in `static/vendor/`. Raw answer HTML is disabled; citations remain tied to each answer's retrieved passages. Frontend development checks run with `npm ci --ignore-scripts` and `npm run test:ui` (Node.js 22.13+). After updating rendering dependencies, regenerate their browser bundles and font assets with `npm run vendor:sync`. Committed assets are served directly by FastAPI/Docker; Node.js is not required by the running Python web server.
+
 A lightweight toolset for fetching papers from arXiv, downloading their PDFs, extracting text, and generating chunked datasets for Retrieval-Augmented Generation (RAG) applications.
 
 This repository provides twin implementations in **JavaScript (Node.js/Bun)** and **Python** to fit into any stack.
@@ -140,6 +142,7 @@ Existing embeddings cannot recover page positions that were discarded. To migrat
 
 ## Change Log & Execution History
 
+- [2026-10-25] Replaced regex answer formatting with safe self-hosted Markdown/math rendering, cleaned answer typography, grouped paper sources while preserving citation IDs, scoped citations to each answer, and restored visible accessible source controls and mobile navigation.
 - [2026-10-25] Reduced query preparation work by sharing/reusing local embeddings, warming serving-process models, defaulting to the lean graph, reusing graph traversals, locking lazy initialization, and logging individual preparation stages.
 - [2026-10-25] Moved the canonical repository to GitLab on main, preserved the full project history and GitLab initialization commit, and retained the previous GitHub remote as a backup reference.
 - [2026-10-25] Added public research/chat access with token-protected administration, deferred evaluation requests until its view opens, styled accessible login dialogs, and retained public API rate/body limits with regression coverage.

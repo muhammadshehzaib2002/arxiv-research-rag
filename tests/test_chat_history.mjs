@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { helpersUrl as helpers } from "./browser_modules.mjs";
 
 const moduleUrl = text => `data:text/javascript;base64,${Buffer.from(text).toString("base64")}`;
-const helpers = moduleUrl(await readFile(new URL("../static/js/utils/helpers.js", import.meta.url), "utf8"));
 const api = moduleUrl(await readFile(new URL("../static/js/services/api.js", import.meta.url), "utf8"));
 
 globalThis.HTMLElement = class {
@@ -12,7 +12,7 @@ globalThis.HTMLElement = class {
 globalThis.window = {};
 globalThis.customElements = { define() {} };
 let chatSource = await readFile(new URL("../static/js/components/RagChat.js", import.meta.url), "utf8");
-chatSource = chatSource.replace('"../utils/helpers.js"', JSON.stringify(helpers));
+chatSource = chatSource.replace(/"\.\.\/utils\/helpers\.js[^\"]*"/, JSON.stringify(helpers));
 const { default: RagChat } = await import(moduleUrl(chatSource));
 const chat = new RagChat();
 const input = { value: "", style: {} };
@@ -47,7 +47,7 @@ globalThis.fetch = async (url, options) => {
 };
 let appSource = await readFile(new URL("../static/js/app.js", import.meta.url), "utf8");
 appSource = appSource.replace(/"\.\/services\/api\.js[^\"]*"/, JSON.stringify(api))
-    .replace('"./utils/helpers.js"', JSON.stringify(moduleUrl("export const showToast = () => {};")))
+    .replace(/"\.\/utils\/helpers\.js[^\"]*"/, JSON.stringify(moduleUrl("export const showToast = () => {};")))
     .replace(/^import "\.\/components\/[^\"]+";\r?\n/gm, "");
 
 const originalLog = console.log;

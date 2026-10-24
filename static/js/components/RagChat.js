@@ -1,4 +1,4 @@
-import { formatMarkdown } from "../utils/helpers.js";
+import { formatMarkdown } from "../utils/helpers.js?v=20261025-reading";
 
 /**
  * Web Component for RAG Chat interface.
@@ -16,9 +16,9 @@ class RagChat extends HTMLElement {
                     <h2>Interactive RAG Chat</h2>
                     <p>Grounding answers strictly in the scientific literature database</p>
                 </div>
-                <button id="toggle-sources-btn" class="btn btn-icon" title="View Retrieved Sources">
-                    <i data-lucide="file-text"></i>
-                    <span class="badge" id="source-badge">0</span>
+                <button id="toggle-sources-btn" class="btn sources-toggle" title="View sources" aria-label="View sources" aria-expanded="false" aria-controls="sources-panel">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h6"/></svg>
+                    <span>Sources</span><span class="source-count" id="source-badge">0</span>
                 </button>
             </header>
 
@@ -28,8 +28,8 @@ class RagChat extends HTMLElement {
                     <div class="welcome-icon">
                         <i data-lucide="sparkles"></i>
                     </div>
-                    <h2>Welcome to the arXiv RAG Explorer!</h2>
-                    <p>Ask queries about Retrieval-Augmented Generation, and the model will retrieve the relevant sections from the 50 downloaded arXiv papers to generate an answer with inline citations.</p>
+                    <h2>Explore the research.</h2>
+                    <p>Ask a question, compare methods, or explore a paper. Answers are grounded in research, with sources you can check.</p>
                     
                     <div class="example-questions">
                         <h3>Try asking:</h3>
@@ -44,8 +44,8 @@ class RagChat extends HTMLElement {
                 <form id="chat-form" class="input-form">
                     <div class="input-wrapper">
                         <textarea id="chat-input" placeholder="Type your query about arXiv papers..." rows="1" required></textarea>
-                        <button type="submit" class="send-btn" id="send-btn">
-                            <i data-lucide="send"></i>
+                        <button type="submit" class="send-btn" id="send-btn" aria-label="Send question" title="Send question">
+                            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
                         </button>
                     </div>
                 </form>
@@ -132,7 +132,7 @@ class RagChat extends HTMLElement {
      * @param {string} text Markdown or plaintext of the message.
      * @param {string} sender 'user' or 'ai'
      */
-    appendMessage(text, sender) {
+    appendMessage(text, sender, sources = []) {
         const feed = this.querySelector("#message-feed");
         const wrapper = document.createElement("div");
         wrapper.className = `message-wrapper ${sender}`;
@@ -144,6 +144,15 @@ class RagChat extends HTMLElement {
             bubble.textContent = text;
         } else {
             bubble.innerHTML = formatMarkdown(text);
+            // Keep each answer's citations tied to that answer's sources.
+            bubble.addEventListener("click", event => {
+                const reference = event.target.closest("button[data-source-index]");
+                if (reference && bubble.contains(reference)) {
+                    this.dispatchEvent(new CustomEvent("source-citation", {
+                        detail: { index: Number(reference.dataset.sourceIndex), sources }, bubbles: true
+                    }));
+                }
+            });
         }
 
         wrapper.appendChild(bubble);
@@ -218,6 +227,10 @@ class RagChat extends HTMLElement {
         if (badge) {
             badge.textContent = count;
         }
+    }
+
+    setSourcesExpanded(expanded) {
+        this.querySelector("#toggle-sources-btn")?.setAttribute("aria-expanded", String(expanded));
     }
 }
 

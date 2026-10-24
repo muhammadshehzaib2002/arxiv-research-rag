@@ -1,11 +1,11 @@
 import { fetchPapers, fetchStats, queryRAG } from "./services/api.js?v=20261025-public";
-import { showToast } from "./utils/helpers.js";
+import { showToast } from "./utils/helpers.js?v=20261025-reading";
 
 // Import Web Components to register them
-import "./components/RagSidebar.js?v=20261025-public";
-import "./components/RagChat.js?v=20261018-history";
-import "./components/RagSources.js";
-import "./components/RagEvaluation.js?v=20261025-public";
+import "./components/RagSidebar.js?v=20261025-reading";
+import "./components/RagChat.js?v=20261025-reading";
+import "./components/RagSources.js?v=20261025-reading";
+import "./components/RagEvaluation.js?v=20261025-reading";
 
 document.addEventListener("DOMContentLoaded", () => {
     // Select Web Components
@@ -16,11 +16,32 @@ document.addEventListener("DOMContentLoaded", () => {
     const chatHistory = [];
     let queryInFlight = false;
 
+    const filtersToggle = document.querySelector("#toggle-filters-btn");
+    function closeFilters() {
+        sidebar.classList.remove("mobile-open");
+        filtersToggle?.setAttribute("aria-expanded", "false");
+    }
+    filtersToggle?.addEventListener("click", () => {
+        const open = sidebar.classList.toggle("mobile-open");
+        filtersToggle.setAttribute("aria-expanded", String(open));
+    });
+    sidebar.addEventListener("close-filters", () => {
+        closeFilters();
+        filtersToggle?.focus();
+    });
+    document.addEventListener("keydown", event => {
+        if (event.key === "Escape" && sidebar.classList.contains("mobile-open")) {
+            closeFilters();
+            filtersToggle?.focus();
+        }
+    });
+
     // Initial Fetch & Render
     loadCorpus(sidebar);
 
     // Coordinate View Navigation
     sidebar.addEventListener("nav-change", (e) => {
+        closeFilters();
         const view = e.detail.view;
         if (view === "chat") {
             chat.style.display = "flex";
@@ -32,6 +53,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 evaluation.loadData();
             }
             if (sourcesPanel) sourcesPanel.toggle(false);
+            chat.setSourcesExpanded(false);
         }
     });
 
@@ -47,11 +69,22 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Coordinate Sources Toggle
     chat.addEventListener("toggle-sources", () => {
-        sourcesPanel.classList.toggle("open");
+        const open = !sourcesPanel.classList.contains("open");
+        sourcesPanel.toggle(open);
+        chat.setSourcesExpanded(open);
     });
 
     sourcesPanel.addEventListener("close-sources", () => {
         sourcesPanel.toggle(false);
+        chat.setSourcesExpanded(false);
+        chat.querySelector("#toggle-sources-btn")?.focus();
+    });
+
+    chat.addEventListener("source-citation", event => {
+        sourcesPanel.setSources(event.detail.sources);
+        sourcesPanel.highlightSource(event.detail.index, showToast);
+        chat.updateSourceBadgeCount(event.detail.sources.length);
+        chat.setSourcesExpanded(true);
     });
 
     // Coordinate Query Submissions
@@ -96,7 +129,7 @@ document.addEventListener("DOMContentLoaded", () => {
             chat.removeBubble(loadingId);
 
             // 4. Render AI response and associated sources
-            chat.appendMessage(response.answer, "ai");
+            chat.appendMessage(response.answer, "ai", response.sources || []);
             // Keep three completed turns in memory. Bound each message so history
             // stays within the API's message and request-body limits.
             chatHistory.push(
@@ -119,10 +152,11 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     });
 
-    // Global Citation Link Hook (defined on window since inline anchors/spans call window.highlightCitation)
+    // Retain compatibility for callers that open a source by its index.
     window.highlightCitation = function(index) {
         if (sourcesPanel) {
             sourcesPanel.highlightSource(index, showToast);
+            chat.setSourcesExpanded(true);
         }
     };
 });
