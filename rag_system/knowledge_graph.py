@@ -2,6 +2,7 @@ import os
 import sys
 import json
 import re
+import threading
 from collections import defaultdict
 from typing import Dict, List, Set, Any, Optional
 from rag_system.utils import setup_windows_encoding
@@ -134,7 +135,7 @@ class AcademicKnowledgeGraph:
         if not os.path.exists(self.graph_file):
             return False
         try:
-            if os.getenv("GRAPH_LOAD_CO_AUTHORS", "1") == "0":
+            if os.getenv("GRAPH_LOAD_CO_AUTHORS", "0") == "0":
                 # The precomputed coauthor map can be hundreds of MB. The other
                 # sections are enough for citations and can be loaded cheaply.
                 with open(self.graph_file, "r", encoding="utf-8") as f:
@@ -143,12 +144,15 @@ class AcademicKnowledgeGraph:
                         if line.startswith('  "co_authors":'):
                             break
                         lines.append(line)
-                    else:
-                        raise ValueError("Knowledge graph has no co_authors section")
                 prefix = "".join(lines).rstrip()
-                if not prefix.endswith(","):
-                    raise ValueError("Knowledge graph has an unexpected format")
-                data = json.loads(prefix[:-1] + "}")
+                if prefix.endswith(","):
+                    data = json.loads(prefix[:-1] + "}")
+                else:
+                    # Preserve support for compact JSON and older graphs without
+                    # a coauthor section. The generated, indented format takes
+                    # the fast prefix path above.
+                    data = json.loads(prefix)
+                    data.pop("co_authors", None)
             else:
                 with open(self.graph_file, "r", encoding="utf-8") as f:
                     data = json.load(f)
@@ -286,7 +290,7 @@ class AcademicKnowledgeGraph:
             "primary_categories": sorted(categories_count.items(), key=lambda x: x[1], reverse=True)
         }
 
-    def get_graph_context_for_rag(self, paper_ids: List[str]) -> str:
+    def get_graph_context_for_rag(self, paper_ids: List[str], networks=None) -> str:
         """
         Formats relational knowledge graph connections for injection into LLM context.
         """
@@ -295,7 +299,7 @@ class AcademicKnowledgeGraph:
 
         blocks = []
         for pid in paper_ids:
-            network = self.get_paper_network(pid)
+            network = networks.get(pid) if networks is not None else self.get_paper_network(pid)
             if not network:
                 continue
 
@@ -331,10 +335,12 @@ class AcademicKnowledgeGraph:
 
 # Global singleton
 _kg_instance = None
+_kg_lock = threading.Lock()
 def get_knowledge_graph() -> AcademicKnowledgeGraph:
     global _kg_instance
-    if _kg_instance is None:
-        _kg_instance = AcademicKnowledgeGraph()
+    with _kg_lock:
+        if _kg_instance is None:
+            _kg_instance = AcademicKnowledgeGraph()
     return _kg_instance
 
 if __name__ == "__main__":

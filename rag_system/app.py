@@ -14,7 +14,7 @@ from rag_system.security import guard_api
 from rag_system.observability import ObservabilityMiddleware, metrics_snapshot
 
 # Import RAG pipeline from query_rag
-from rag_system.query_rag import init_services, query_rag
+from rag_system.query_rag import init_services, query_rag, warm_query_models
 from rag_system.utils import to_jsonable
 from rag_system.query_policy import QUERY_TIMEOUT_SECONDS, quick_reply
 app = FastAPI(title="arXiv Research RAG Web UI")
@@ -54,6 +54,12 @@ def startup_event():
         collection = init_services()
     except Exception as e:
         print(f"❌ Failed to initialize RAG services on startup: {e}")
+
+    if collection is not None and os.getenv("RAG_WARM_QUERY_MODELS", "1") == "1":
+        try:
+            warm_query_models()
+        except Exception as e:
+            print(f"⚠️ Query model warm-up failed: {e}", flush=True)
         
     fts_db_path = os.path.join("data", "bm25_fts.db")
     if os.path.exists(fts_db_path):

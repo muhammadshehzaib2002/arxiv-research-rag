@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 import re
 import json
 import inspect
+import threading
 from pathlib import Path
 from contextlib import closing
 from rank_bm25 import BM25Okapi
@@ -18,6 +19,7 @@ from rag_system.knowledge_graph import get_knowledge_graph
 from rag_system.relevance import finite_raw_score, normalize_relevance_score, get_relevance_threshold
 from rag_system.storage import corpus_version
 from rag_system.generation import generate_content
+from rag_system.embeddings import get_local_embedding_function
 from rag_system.ingestion import load_chunk_records, paper_record_path, chunk_metadata
 from rag_system.utils import setup_windows_encoding, date_to_int, tokenize_text, get_corpus_size
 from rag_system.query_policy import (
@@ -202,11 +204,26 @@ class Reranker:
 
 # Global lazy-loaded reranker
 _reranker_instance = None
+_reranker_lock = threading.Lock()
 def get_reranker():
     global _reranker_instance
-    if _reranker_instance is None:
-        _reranker_instance = Reranker()
+    with _reranker_lock:
+        if _reranker_instance is None:
+            _reranker_instance = Reranker()
     return _reranker_instance
+
+
+def warm_query_models():
+    """Prepare models in the serving process before the first user query."""
+    if EMBEDDING_PROVIDER == "local":
+        with timed_stage("startup_embedding"):
+            get_local_embedding_function()(["startup check"])
+    with timed_stage("startup_reranker"):
+        reranker = get_reranker()
+        if reranker.provider in {"sentence-transformers", "flashrank"}:
+            reranker.rerank("startup check", [{"id": "startup", "text": "startup check", "metadata": {}}])
+    with timed_stage("startup_graph"):
+        get_knowledge_graph()
 
 
 from rag_system.utils import setup_windows_encoding, date_to_int, tokenize_text
@@ -410,8 +427,7 @@ def init_services():
     chroma_client = chromadb.PersistentClient(path=CHROMA_PATH)
     
     if EMBEDDING_PROVIDER == "local":
-        from chromadb.utils import embedding_functions
-        ef = embedding_functions.DefaultEmbeddingFunction()
+        ef = get_local_embedding_function()
     else:
         ef = None
         
@@ -649,23 +665,26 @@ def query_rag(collection, query_text, num_results=3, paper_id=None, published_af
         "min_pages": min_pages
     }
     
-    cache = get_semantic_cache()
+    with timed_stage("cache_init"):
+        cache = get_semantic_cache()
     # A response generated with history is conversation-specific. Do not reuse or
     # publish it through the shared semantic cache, even if rephrasing fails.
     cache_allowed = use_cache and not bool(chat_history)
     # Compute query embedding once upfront to avoid duplicate API calls
     query_vector = None
-    if EMBEDDING_PROVIDER != "local":
+    if EMBEDDING_PROVIDER != "local" or (not chat_history and not RAG_SPARSE_ONLY):
         try:
             with timed_stage("embedding"):
-                query_vector = get_query_embedding(query_text)
+                query_vector = (cache.get_embedding(query_text) if EMBEDDING_PROVIDER == "local"
+                                else get_query_embedding(query_text))
         except Exception:
             query_vector = None
 
-    is_hit, cached_answer, cached_sources, sim_score, matched_query = (
-        cache.lookup(query_text, query_embedding=query_vector, filters=manual_filters)
-        if cache_allowed else (False, None, [], 0.0, None)
-    )
+    with timed_stage("cache_lookup"):
+        is_hit, cached_answer, cached_sources, sim_score, matched_query = (
+            cache.lookup(query_text, query_embedding=query_vector, filters=manual_filters)
+            if cache_allowed else (False, None, [], 0.0, None)
+        )
     if is_hit:
         elapsed_ms = (time.time() - start_time) * 1000
         print(f"\n⚡ [SEMANTIC CACHE HIT] (Similarity: {sim_score * 100:.1f}% to cached query: '{matched_query}')")
@@ -686,6 +705,7 @@ def query_rag(collection, query_text, num_results=3, paper_id=None, published_af
             print(f"   Follow-up Query:  '{query_text}'")
             print(f"   Standalone Query: '{rephrased}'")
             query_text = rephrased
+            query_vector = None
             
             # Recompute embedding for the rephrased query
             if EMBEDDING_PROVIDER != "local":
@@ -770,19 +790,25 @@ def query_rag(collection, query_text, num_results=3, paper_id=None, published_af
         if RAG_SPARSE_ONLY:
             results = None
         elif EMBEDDING_PROVIDER == "local":
-            results = collection.query(
-                query_texts=[query_text],
-                n_results=fetch_results,
-                where=where
-            )
+            if query_vector is None:
+                with timed_stage("embedding"):
+                    query_vector = cache.get_embedding(query_text)
+            with timed_stage("dense_search"):
+                results = collection.query(
+                    **({"query_embeddings": [query_vector]} if query_vector is not None
+                       else {"query_texts": [query_text]}),
+                    n_results=fetch_results,
+                    where=where
+                )
         else:
             if query_vector is None:
                 query_vector = get_query_embedding(query_text)
-            results = collection.query(
-                query_embeddings=[query_vector],
-                n_results=fetch_results,
-                where=where
-            )
+            with timed_stage("dense_search"):
+                results = collection.query(
+                    query_embeddings=[query_vector],
+                    n_results=fetch_results,
+                    where=where
+                )
         
         if results and results['documents'] and len(results['documents'][0]) > 0:
             docs = results['documents'][0]
@@ -803,14 +829,15 @@ def query_rag(collection, query_text, num_results=3, paper_id=None, published_af
     # --- SPARSE RETRIEVAL (BM25 via SQLite FTS5 or in-memory fallback) ---
     sparse_candidates = []
     if has_fts_db:
-        sparse_candidates = search_fts(
-            query_text=query_text,
-            num_results=fetch_results,
-            paper_id=paper_id,
-            published_after=published_after,
-            min_pages=min_pages,
-            db_path=fts_db_path
-        )
+        with timed_stage("sparse_search"):
+            sparse_candidates = search_fts(
+                query_text=query_text,
+                num_results=fetch_results,
+                paper_id=paper_id,
+                published_after=published_after,
+                min_pages=min_pages,
+                db_path=fts_db_path
+            )
     elif bm25 is not None and bm25_chunks is not None:
         try:
             tokenized_query = tokenize_text(query_text)
@@ -919,7 +946,8 @@ def query_rag(collection, query_text, num_results=3, paper_id=None, published_af
         })
         
     # --- CROSS-ENCODER RERANKING ---
-    reranker = get_reranker()
+    with timed_stage("reranker_init"):
+        reranker = get_reranker()
     if not reranker.is_active:
         refusal_msg = (
             "🛡️ [REFUSAL LADDER ACTIVATED - Unscored Relevance]\n\n"
@@ -936,7 +964,8 @@ def query_rag(collection, query_text, num_results=3, paper_id=None, published_af
     # --- PARENT CONTEXT RETRIEVAL & DE-DUPLICATION ---
     # Look up parent text from the registry (paper_parents.json) keyed by parent_id.
     # This avoids embedding the full parent text in every child's metadata.
-    parent_registry = get_parent_contexts(p["metadata"].get("parent_id") for p in reranked_passages)
+    with timed_stage("parent_context"):
+        parent_registry = get_parent_contexts(p["metadata"].get("parent_id") for p in reranked_passages)
 
     unique_parents = []
     seen_parent_ids = set()
@@ -1085,17 +1114,19 @@ def query_rag(collection, query_text, num_results=3, paper_id=None, published_af
     context = "\n---\n".join(context_blocks)
     
     # --- GRAPH RAG ENRICHMENT (Knowledge Graph Context) ---
-    kg = get_knowledge_graph()
-    retrieved_pids = [s["paper_id"] for s in sources if s.get("paper_id")]
     graph_context = ""
-    if kg.is_loaded and retrieved_pids:
-        graph_context = kg.get_graph_context_for_rag(retrieved_pids)
-        for s in sources:
-            net = kg.get_paper_network(s["paper_id"])
-            if net:
-                s["citations_out"] = net.get("citations_out", [])
-                s["cited_by"] = net.get("cited_by", [])
-                s["collaborators"] = net.get("top_collaborators", [])
+    with timed_stage("graph_enrichment"):
+        kg = get_knowledge_graph()
+        retrieved_pids = list(dict.fromkeys(s["paper_id"] for s in sources if s.get("paper_id")))
+        if kg.is_loaded and retrieved_pids:
+            networks = {pid: kg.get_paper_network(pid) for pid in retrieved_pids}
+            graph_context = kg.get_graph_context_for_rag(retrieved_pids, networks=networks)
+            for s in sources:
+                net = networks.get(s["paper_id"])
+                if net:
+                    s["citations_out"] = net.get("citations_out", [])
+                    s["cited_by"] = net.get("cited_by", [])
+                    s["collaborators"] = net.get("top_collaborators", [])
                 
     graph_prompt_block = ""
     if graph_context:

@@ -46,8 +46,8 @@ class SemanticCache:
             
         if EMBEDDING_PROVIDER == "local":
             try:
-                from chromadb.utils import embedding_functions
-                self._embedding_function = embedding_functions.DefaultEmbeddingFunction()
+                from rag_system.embeddings import get_local_embedding_function
+                self._embedding_function = get_local_embedding_function()
             except Exception:
                 try:
                     from sentence_transformers import SentenceTransformer

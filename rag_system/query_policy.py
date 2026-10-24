@@ -36,10 +36,11 @@ def remaining_seconds(limit=None):
 @contextmanager
 def timed_stage(name):
     started = time.monotonic()
+    from rag_system.observability import event
+    event("pipeline_stage_started", stage=name)
     try:
         yield
     finally:
-        from rag_system.observability import event
         event("pipeline_stage", stage=name, duration_ms=round((time.monotonic() - started) * 1000, 2))
 
 
