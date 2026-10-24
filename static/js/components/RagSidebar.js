@@ -24,7 +24,7 @@ class RagSidebar extends HTMLElement {
                     <i data-lucide="message-square" style="width: 16px; height: 16px;"></i> Interactive Chat
                 </button>
                 <button id="nav-eval-btn" class="nav-btn">
-                    <i data-lucide="gauge" style="width: 16px; height: 16px;"></i> RAG Triad Eval
+                    <i data-lucide="gauge" style="width: 16px; height: 16px;"></i> Evaluation (Admin)
                 </button>
             </div>
 

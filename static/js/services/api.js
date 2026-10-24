@@ -1,13 +1,23 @@
 let accessToken = "";
 let pendingLogin = null;
 
-function requestAccessToken() {
+function requestAccessToken(administration = false) {
     if (pendingLogin) return pendingLogin;
     pendingLogin = new Promise((resolve, reject) => {
         const dialog = document.createElement("dialog");
-        dialog.innerHTML = `<form><h3>API access</h3><p>Enter the access token configured on your server.</p>
-            <input type="password" name="token" aria-label="API access token" autocomplete="off" required>
-            <button type="submit">Connect</button><button type="button" id="cancel-auth">Cancel</button></form>`;
+        dialog.className = "access-dialog";
+        dialog.setAttribute("aria-labelledby", "access-dialog-title");
+        dialog.setAttribute("aria-describedby", "access-dialog-description");
+        dialog.innerHTML = `<form>
+            <h2 id="access-dialog-title">${administration ? "Administrator access" : "Site access"}</h2>
+            <p id="access-dialog-description">${administration ? "Enter your administrator access token to view and manage evaluations." : "Enter your site access token to continue."}</p>
+            <label for="access-token">Access token</label>
+            <input id="access-token" type="password" name="token" autocomplete="off" required autofocus>
+            <div class="access-dialog-actions">
+                <button type="button" id="cancel-auth" class="btn btn-secondary">Cancel</button>
+                <button type="submit" class="btn btn-primary">Continue</button>
+            </div>
+        </form>`;
         document.body.appendChild(dialog);
         const close = () => { dialog.remove(); pendingLogin = null; };
         dialog.querySelector("form").onsubmit = event => {
@@ -30,7 +40,9 @@ async function apiFetch(url, options = {}) {
     let response = await fetch(url, { ...options, headers });
     if (response.status === 401) {
         // Another startup request may already have completed the shared login.
-        if (accessToken === requestToken) accessToken = await requestAccessToken();
+        if (accessToken === requestToken) {
+            accessToken = await requestAccessToken(url.startsWith("/api/eval/") || url === "/api/metrics");
+        }
         headers.set("Authorization", `Bearer ${accessToken}`);
         response = await fetch(url, { ...options, headers });
     }

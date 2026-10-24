@@ -36,6 +36,80 @@ body {
 /* ----------------------------------------------------
    App Layout
    ---------------------------------------------------- */
+.access-dialog {
+    margin: auto;
+    width: min(440px, calc(100vw - 32px));
+    max-height: calc(100vh - 32px);
+    overflow: auto;
+    padding: 28px;
+    color: var(--text-main);
+    background: #111122;
+    border: 1px solid rgba(129, 140, 248, 0.35);
+    border-radius: 16px;
+    box-shadow: var(--shadow-premium);
+    font-family: inherit;
+}
+
+.access-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(4px);
+}
+
+.access-dialog form {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.access-dialog h2 {
+    font-size: 22px;
+}
+
+.access-dialog p {
+    color: var(--text-muted);
+    line-height: 1.5;
+}
+
+.access-dialog label {
+    font-size: 14px;
+}
+
+.access-dialog input {
+    width: 100%;
+    padding: 12px;
+    border: 1px solid var(--border-glow);
+    border-radius: 8px;
+    background: var(--bg-dark);
+    color: var(--text-main);
+    font: inherit;
+}
+
+.access-dialog input:focus-visible {
+    outline: 2px solid var(--text-primary);
+    outline-offset: 2px;
+}
+
+.access-dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 12px;
+}
+
+.access-dialog-actions .btn {
+    width: auto;
+    justify-content: center;
+}
+
+.access-dialog .btn-primary {
+    color: #fff;
+    background: linear-gradient(135deg, #6d28d9, #4f46e5);
+}
+
+.access-dialog .btn:focus-visible {
+    outline: 2px solid var(--text-primary);
+    outline-offset: 2px;
+}
+
 .app-container {
     display: flex;
     width: 100vw;

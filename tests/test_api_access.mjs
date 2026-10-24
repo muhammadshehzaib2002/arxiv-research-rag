@@ -19,6 +19,7 @@ globalThis.document = {
         const input = { value: "test-hosted-token" };
         const cancel = {};
         return {
+            setAttribute() {},
             querySelector: selector => ({ form, input, "#cancel-auth": cancel }[selector]),
             remove() {},
             showModal() { dialogs.push(this); },
@@ -28,6 +29,18 @@ globalThis.document = {
 const originalLog = console.log;
 console.log = () => {};
 try {
+    const publicApi = await import(moduleUrl(source + "\n// public research test"));
+    globalThis.fetch = async (url, options) => {
+        assert.equal(options.headers.has("Authorization"), false);
+        if (url === "/api/query/stream") return new Response(JSON.stringify({
+            type: "result", answer: "Public research answer", sources: [],
+        }) + "\n");
+        return Response.json(url === "/api/papers" ? [] : { papers: 2, chunks: 20 });
+    };
+    await Promise.all([publicApi.fetchPapers(), publicApi.fetchStats()]);
+    assert.equal((await publicApi.queryRAG({ query: "Explain retrieval" })).answer, "Public research answer");
+    assert.equal(dialogs.length, 0, "Public browsing and chat must not open an access dialog.");
+
     const unavailable = await import(moduleUrl(source + "\n// configuration test"));
     globalThis.fetch = async () => Response.json({ detail: "Hosted API access requires RAG_API_TOKEN." }, { status: 503 });
     for (const call of [unavailable.fetchPapers, unavailable.fetchStats, unavailable.fetchLatestEval,
@@ -81,6 +94,15 @@ try {
     dialogs[1].querySelector("form").onsubmit({ preventDefault() {} });
     await checkedAttempt;
     assert.equal(dialogs.length, 2, "A rejected token must fail without a retry loop.");
+
+    const admin = await import(moduleUrl(source + "\n// administration prompt test"));
+    const adminAttempt = admin.fetchLatestEval();
+    const checkedAdminAttempt = assert.rejects(adminAttempt, { status: 401 });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(dialogs[2].innerHTML, /Administrator access/);
+    assert.equal(dialogs[2].className, "access-dialog");
+    dialogs[2].querySelector("form").onsubmit({ preventDefault() {} });
+    await checkedAdminAttempt;
 } finally {
     console.log = originalLog;
 }

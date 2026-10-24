@@ -1,5 +1,5 @@
 import { escapeHTML } from "../utils/helpers.js";
-import { fetchLatestEval, fetchEvalHistory, runEval } from "../services/api.js?v=20261019-auth";
+import { fetchLatestEval, fetchEvalHistory, runEval } from "../services/api.js?v=20261025-public";
 import { showToast } from "../utils/helpers.js";
 
 /**
@@ -8,7 +8,6 @@ import { showToast } from "../utils/helpers.js";
 class RagEvaluation extends HTMLElement {
     connectedCallback() {
         this.renderInitialState();
-        this.loadData();
     }
 
     renderInitialState() {

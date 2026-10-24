@@ -1,4 +1,4 @@
-"""Local-only defaults and explicit bearer authentication for hosted API access."""
+"""Public research access with protected administration, or a private API."""
 import hmac
 import ipaddress
 import os
@@ -10,6 +10,18 @@ from starlette.responses import JSONResponse
 
 _buckets = OrderedDict()
 _lock = threading.Lock()
+
+
+def public_research_request(method, path):
+    """Allow only the research routes, leaving new/unknown routes protected."""
+    path = path.rstrip("/")
+    if method == "POST":
+        return path in {"/api/query", "/api/query/stream"}
+    if method == "GET":
+        return (path in {"/api/papers", "/api/stats", "/api/graph/stats"}
+                or path.startswith("/api/graph/paper/")
+                or path.startswith("/api/graph/author/"))
+    return False
 
 
 def rate_allowed(client, group, limit, window=60, now=None):
@@ -38,18 +50,22 @@ async def guard_api(request, call_next):
     if not rate_allowed(client, "api", limit):
         return JSONResponse({"detail": "Request limit reached. Try again later."}, 429, headers={"Retry-After": "60"})
     token = os.getenv("RAG_API_TOKEN", "")
-    if token:
+    mode = os.getenv("RAG_AUTH_MODE", "local")
+    public_research = mode == "public" and public_research_request(request.method, request.url.path)
+    if token and not public_research:
         supplied = request.headers.get("Authorization", "")
         if not hmac.compare_digest(supplied.encode(), ("Bearer " + token).encode()):
             return JSONResponse({"detail": "Authentication required."}, 401,
                                 headers={"WWW-Authenticate": "Bearer"})
-    else:
+    elif not public_research:
+        if mode == "public":
+            return JSONResponse({"detail": "Administrator access is not configured."}, 503)
         host = request.url.hostname
         try:
             local_client = ipaddress.ip_address(client).is_private
         except ValueError:
             local_client = client == "testclient"
-        if (os.getenv("RAG_AUTH_MODE", "local") != "local" or not local_client
+        if (mode != "local" or not local_client
                 or host not in {"localhost", "127.0.0.1", "::1", "testserver"}):
             return JSONResponse({"detail": "Hosted API access requires RAG_API_TOKEN."}, 503)
     if request.url.path == "/api/eval/run" and not rate_allowed(client, "evaluation", 2, window=3600):

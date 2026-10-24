@@ -1,11 +1,11 @@
-import { fetchPapers, fetchStats, queryRAG } from "./services/api.js?v=20261019-auth";
+import { fetchPapers, fetchStats, queryRAG } from "./services/api.js?v=20261025-public";
 import { showToast } from "./utils/helpers.js";
 
 // Import Web Components to register them
-import "./components/RagSidebar.js";
+import "./components/RagSidebar.js?v=20261025-public";
 import "./components/RagChat.js?v=20261018-history";
 import "./components/RagSources.js";
-import "./components/RagEvaluation.js?v=20261019-auth";
+import "./components/RagEvaluation.js?v=20261025-public";
 
 document.addEventListener("DOMContentLoaded", () => {
     // Select Web Components
