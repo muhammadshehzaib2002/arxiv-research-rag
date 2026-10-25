@@ -27,7 +27,7 @@ assert.match(answer, /<h2>AR-RAG<\/h2>/);
 assert.match(answer, /<h3>Key features<\/h3>/);
 assert.equal((answer.match(/<ol>/g) || []).length, 1);
 assert.match(answer, /<ul>/);
-assert.equal((answer.match(/<hr>/g) || []).length, 2);
+assert.doesNotMatch(answer, /<hr>|<p>--<\/p>/);
 assert.match(answer, /<table>/);
 assert.match(answer, /<blockquote>/);
 assert.match(answer, /data-source-index="1"/);
@@ -41,11 +41,12 @@ const code = formatMarkdown('```text\n### Heading\n--\n[Source 1]\n$k$\n<script>
 assert.match(code, /<pre><code/);
 assert.doesNotMatch(code, /<h3>|<hr>|citation-link|class="katex"|<script>/);
 assert.match(code, /\[Source 1\]/);
+assert.match(code, /\n--\n/);
 assert.match(formatMarkdown("The cost is $5 and $10."), /\$5 and \$10/);
 assert.match(formatMarkdown("Loss -- training"), /Loss -- training/);
 assert.match(formatMarkdown("\\(k\\)-NN"), /class="katex"/);
 assert.match(formatMarkdown("$$\nx^2 = 4\n$$"), /class="math-block"/);
-assert.match(formatMarkdown("Before\n\n--\nAfter"), /<hr>\s*<p>After<\/p>/);
+assert.equal(formatMarkdown("Before\n\n--\nAfter"), "<p>Before</p>\n<p>After</p>\n");
 assert.match(formatMarkdown("Before\n\n$$x=1$$\nAfter"), /math-block[\s\S]*<p>After<\/p>/);
 
 const malicious = formatMarkdown(`<img src=x onerror="alert(1)"><script>alert(1)</script>

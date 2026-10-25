@@ -142,6 +142,7 @@ Existing embeddings cannot recover page positions that were discarded. To migrat
 
 ## Change Log & Execution History
 
+- [2026-10-25] Removed standalone decorative dash separators from rendered answers for cleaner reading, preserving dashes in prose and code and refreshing browser asset versions.
 - [2026-10-25] Replaced regex answer formatting with safe self-hosted Markdown/math rendering, cleaned answer typography, grouped paper sources while preserving citation IDs, scoped citations to each answer, and restored visible accessible source controls and mobile navigation.
 - [2026-10-25] Reduced query preparation work by sharing/reusing local embeddings, warming serving-process models, defaulting to the lean graph, reusing graph traversals, locking lazy initialization, and logging individual preparation stages.
 - [2026-10-25] Moved the canonical repository to GitLab on main, preserved the full project history and GitLab initialization commit, and retained the previous GitHub remote as a backup reference.

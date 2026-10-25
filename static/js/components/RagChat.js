@@ -1,4 +1,4 @@
-import { formatMarkdown } from "../utils/helpers.js?v=20261025-reading";
+import { formatMarkdown } from "../utils/helpers.js?v=20261025-clean";
 
 /**
  * Web Component for RAG Chat interface.

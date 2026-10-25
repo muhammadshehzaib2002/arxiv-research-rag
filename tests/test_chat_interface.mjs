@@ -75,7 +75,8 @@ try {
     assert.equal(firstAnswer.querySelector("h3").textContent, "Key features");
     assert.equal(firstAnswer.querySelectorAll("ol > li").length, 2);
     assert.ok(firstAnswer.querySelector(".katex"));
-    assert.ok(firstAnswer.querySelector("hr"));
+    assert.equal(firstAnswer.querySelector("hr"), null);
+    assert.doesNotMatch(firstAnswer.textContent, /(?:^|\n)\s*--\s*(?:\n|$)/);
     assert.equal(firstAnswer.querySelector("script"), null);
     firstAnswer.querySelector('[data-source-index="2"]').click();
     assert.ok(panel.classList.contains("open"));

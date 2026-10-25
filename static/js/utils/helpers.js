@@ -57,8 +57,9 @@ markdown.renderer.rules.source_reference = (tokens, index) => tokens[index].meta
     ? `<button type="button" class="citation-link" data-source-index="${+value}" aria-label="View source ${+value}">[${+value}]</button>`
     : '<span class="graph-reference">Knowledge graph</span>').join(" ");
 
-// Some model answers use two dashes as a separator. Handle this as a block,
-// without rewriting dashes inside normal sentences or fenced code.
+// Omit decorative separators from answers; paragraph and heading spacing suffice.
+markdown.renderer.rules.hr = () => "";
+// Consume the model's standalone two-dash separator too, without rewriting prose or code.
 markdown.block.ruler.before("hr", "short_separator", (state, line, end, silent) => {
     if (state.sCount[line] - state.blkIndent >= 4 ||
         state.src.slice(state.bMarks[line] + state.tShift[line], state.eMarks[line]).trim() !== "--") return false;
