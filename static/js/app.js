@@ -1,11 +1,11 @@
-import { fetchPapers, fetchStats, queryRAG } from "./services/api.js?v=20261025-public";
-import { showToast } from "./utils/helpers.js?v=20261025-clean";
+import { fetchPapers, fetchStats, queryRAG } from "./services/api.js?v=20261025-stream";
+import { showToast } from "./utils/helpers.js?v=20261025-stream";
 
 // Import Web Components to register them
-import "./components/RagSidebar.js?v=20261025-clean";
-import "./components/RagChat.js?v=20261025-clean";
-import "./components/RagSources.js?v=20261025-clean";
-import "./components/RagEvaluation.js?v=20261025-clean";
+import "./components/RagSidebar.js?v=20261025-stream";
+import "./components/RagChat.js?v=20261025-stream";
+import "./components/RagSources.js?v=20261025-stream";
+import "./components/RagEvaluation.js?v=20261025-stream";
 
 document.addEventListener("DOMContentLoaded", () => {
     // Select Web Components
@@ -112,6 +112,15 @@ document.addEventListener("DOMContentLoaded", () => {
             writing_live_answer: "Found papers online. Putting together an answer with sources..."
         };
 
+        let answerText = "";
+        let answerSources = [];
+        let answerBubble = null;
+        let paintTimer = null;
+        const paintAnswer = () => {
+            paintTimer = null;
+            chat.updateStreamingMessage(answerBubble, answerText, answerSources);
+        };
+
         try {
             // 2. Fetch Query Answer from RAG system
             const response = await queryRAG({
@@ -123,13 +132,35 @@ document.addEventListener("DOMContentLoaded", () => {
             }, (stage) => {
                 currentStage = stage;
                 if (progressMessages[stage]) chat.updateLoadingStatus(loadingId, progressMessages[stage]);
+            }, (event) => {
+                if (event.type === "sources") {
+                    answerSources = event.sources || [];
+                    sourcesPanel.setSources(answerSources);
+                    chat.updateSourceBadgeCount(answerSources.length);
+                } else if (event.type === "delta" && event.text) {
+                    answerText += event.text;
+                    if (!answerBubble) {
+                        chat.removeBubble(loadingId);
+                        answerBubble = chat.appendMessage("", "ai", answerSources);
+                        paintAnswer();
+                    } else if (paintTimer === null) {
+                        // Limit Markdown/math work while tokens arrive rapidly.
+                        paintTimer = setTimeout(paintAnswer, 50);
+                    }
+                }
             });
 
             // 3. Remove Loading Bubble
             chat.removeBubble(loadingId);
 
             // 4. Render AI response and associated sources
-            chat.appendMessage(response.answer, "ai", response.sources || []);
+            clearTimeout(paintTimer);
+            if (answerBubble) {
+                chat.updateStreamingMessage(answerBubble, response.answer, response.sources || [], true);
+            } else {
+                // Cache hits, greetings, and refusals arrive as a single result.
+                chat.appendMessage(response.answer, "ai", response.sources || []);
+            }
             // Keep three completed turns in memory. Bound each message so history
             // stays within the API's message and request-body limits.
             chatHistory.push(
@@ -141,11 +172,17 @@ document.addEventListener("DOMContentLoaded", () => {
             sourcesPanel.setSources(response.sources || []);
 
         } catch (err) {
+            clearTimeout(paintTimer);
+            if (answerBubble) {
+                chat.updateStreamingMessage(answerBubble, answerText, answerSources, true);
+                chat.markMessageIncomplete(answerBubble);
+            }
             console.error("Query Error:", err);
             chat.removeBubble(loadingId);
             chat.appendMessage(`❌ **Error querying pipeline**: ${err.message}`, "ai");
             showToast("Failed to run RAG query", "error");
         } finally {
+            clearTimeout(paintTimer);
             clearTimeout(slowSearchTimer);
             queryInFlight = false;
             chat.setBusy(false);

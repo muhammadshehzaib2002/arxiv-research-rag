@@ -2,12 +2,84 @@ import asyncio
 import json
 import unittest
 from types import SimpleNamespace
+from threading import Event
 from unittest.mock import patch
 
 from rag_system import app
 
 
 class QueryProgressTests(unittest.TestCase):
+    def test_closing_client_stream_stops_worker_at_its_next_update(self):
+        resume, ended = Event(), Event()
+        def fake_query(*args, on_token, **kwargs):
+            on_token("First chunk")
+            try:
+                if not resume.wait(3):
+                    raise AssertionError("Client did not close the stream")
+                on_token("Second chunk")
+                raise AssertionError("Disconnected client must stop streaming")
+            except app.StreamInterruptedError:
+                pass
+            finally:
+                ended.set()
+            return "", []
+        async def consume():
+            slots = asyncio.Semaphore(1)
+            with patch.object(app, "collection", object()), patch.object(app, "query_slots", slots), patch.object(
+                app, "query_rag", side_effect=fake_query
+            ):
+                response = await app.stream_query(app.QueryRequest(query="Explain research"))
+                try:
+                    async for chunk in response.body_iterator:
+                        if json.loads(chunk)["type"] == "delta":
+                            break
+                    await response.body_iterator.aclose()
+                finally:
+                    resume.set()
+                self.assertTrue(await asyncio.to_thread(ended.wait, 3))
+                await asyncio.wait_for(slots.acquire(), 3)
+                slots.release()
+        asyncio.run(consume())
+
+    def test_answer_deltas_reach_client_before_generation_finishes(self):
+        finish = Event()
+        def fake_query(*args, on_token, on_sources, **kwargs):
+            on_sources([{"index": 1, "title": "Paper"}])
+            on_token("First ")
+            if not finish.wait(3):
+                raise AssertionError("Client did not receive the first answer chunk")
+            on_token("answer [Source 1].")
+            return "First answer [Source 1].", [{"index": 1, "title": "Paper"}]
+
+        async def consume():
+            with patch.object(app, "collection", object()), patch.object(app, "query_rag", side_effect=fake_query):
+                response = await app.stream_query(app.QueryRequest(query="Explain research"))
+                events = []
+                try:
+                    async for chunk in response.body_iterator:
+                        payload = json.loads(chunk)
+                        events.append(payload)
+                        if payload["type"] == "delta":
+                            self.assertNotIn("result", [item["type"] for item in events])
+                            finish.set()
+                finally:
+                    finish.set()
+                return events
+        events = asyncio.run(consume())
+        self.assertEqual([item["type"] for item in events], ["status", "sources", "delta", "delta", "result"])
+        self.assertEqual("".join(item["text"] for item in events if item["type"] == "delta"), events[-1]["answer"])
+
+    def test_partial_generation_failure_ends_with_error_without_success_result(self):
+        def fake_query(*args, on_token, **kwargs):
+            on_token("Partial answer")
+            raise RuntimeError("provider failed")
+        async def consume():
+            with patch.object(app, "collection", object()), patch.object(app, "query_rag", side_effect=fake_query):
+                response = await app.stream_query(app.QueryRequest(query="Explain research"))
+                return [json.loads(chunk) async for chunk in response.body_iterator]
+        events = asyncio.run(consume())
+        self.assertEqual([item["type"] for item in events], ["status", "delta", "error"])
+
     def test_stream_reports_real_live_search_stage(self):
         def fake_query(*args, progress=None, **kwargs):
             progress("live_search")

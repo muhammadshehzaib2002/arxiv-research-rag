@@ -92,7 +92,7 @@ export async function fetchStats() {
  * @param {Object} queryParams Query payload including query text and filters.
  * @returns {Promise<Object>} Object containing target answer and source citations.
  */
-export async function queryRAG(queryParams, onProgress = () => {}) {
+export async function queryRAG(queryParams, onProgress = () => {}, onAnswer = () => {}) {
     console.log("📡 API: Submitting RAG query:", queryParams);
     const response = await apiFetch("/api/query/stream", {
         method: "POST",
@@ -112,6 +112,7 @@ export async function queryRAG(queryParams, onProgress = () => {}) {
         if (!line.trim()) return null;
         const event = JSON.parse(line);
         if (event.type === "status") onProgress(event.stage);
+        if (event.type === "sources" || event.type === "delta") onAnswer(event);
         if (event.type === "error") throw new Error(event.message || "The search could not be completed.");
         if (event.type === "result") return { answer: event.answer, sources: event.sources || [] };
         return null;
@@ -134,6 +135,7 @@ export async function queryRAG(queryParams, onProgress = () => {}) {
             }
         }
     } finally {
+        await reader.cancel().catch(() => {});
         reader.releaseLock();
     }
 }

@@ -511,6 +511,12 @@ input[type="range"] {
 .message-bubble .math-block { overflow-x: auto; overflow-y: hidden; margin: 20px 0; }
 .message-bubble .katex-display { margin: 0; }
 
+.message-bubble .stream-error {
+    color: #fca5a5;
+    font-size: 0.85rem;
+    margin-top: 16px;
+}
+
 .loading-status {
     margin: 12px 0 0;
     color: var(--text-muted);

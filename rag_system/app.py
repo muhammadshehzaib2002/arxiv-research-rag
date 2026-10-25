@@ -4,6 +4,7 @@ import asyncio
 import time
 from functools import partial
 from contextvars import copy_context
+from threading import Event
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -12,6 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 from typing import Optional, Literal
 from rag_system.security import guard_api
 from rag_system.observability import ObservabilityMiddleware, metrics_snapshot
+from rag_system.generation import StreamInterruptedError
 
 # Import RAG pipeline from query_rag
 from rag_system.query_rag import init_services, query_rag, warm_query_models
@@ -190,7 +192,7 @@ async def post_query(req: QueryRequest):
 
 @app.post("/api/query/stream")
 async def stream_query(req: QueryRequest):
-    """Send real query stages and the final result as newline-delimited JSON."""
+    """Stream query stages, source metadata, answer deltas, and the final result."""
     async def events():
         global collection
 
@@ -223,17 +225,28 @@ async def stream_query(req: QueryRequest):
         await query_slots.acquire()
         queue = asyncio.Queue()
         loop = asyncio.get_running_loop()
+        stopped = Event()
+
+        def publish(payload):
+            if stopped.is_set():
+                raise StreamInterruptedError("The client stopped reading the answer.")
+            def enqueue():
+                if not stopped.is_set():
+                    queue.put_nowait(payload)
+            loop.call_soon_threadsafe(enqueue)
 
         def progress(stage):
-            loop.call_soon_threadsafe(queue.put_nowait, {"type": "status", "stage": stage})
+            publish({"type": "status", "stage": stage})
 
         def finished(future):
             query_slots.release()
             try:
                 answer, sources = future.result()
-                queue.put_nowait({"type": "result", "answer": answer, "sources": sources})
+                if not stopped.is_set():
+                    queue.put_nowait({"type": "result", "answer": answer, "sources": sources})
             except Exception:
-                queue.put_nowait({"type": "error", "message": "We couldn't finish that search. Please try again."})
+                if not stopped.is_set():
+                    queue.put_nowait({"type": "error", "message": "We couldn't finish that search. Please try again."})
 
         work = partial(
             query_rag, collection, req.query,
@@ -247,22 +260,27 @@ async def stream_query(req: QueryRequest):
             enable_mcp_fallback=req.enable_mcp_fallback if req.enable_mcp_fallback is not None else True,
             deadline=deadline,
             progress=progress,
+            on_token=lambda text: publish({"type": "delta", "text": text}),
+            on_sources=lambda sources: publish({"type": "sources", "sources": sources}),
         )
         future = loop.run_in_executor(None, copy_context().run, work)
         future.add_done_callback(finished)
 
-        while True:
-            try:
-                event = await asyncio.wait_for(queue.get(), timeout=max(0.1, deadline - time.monotonic()))
-            except asyncio.TimeoutError:
-                yield line({"type": "error", "message": "This search is taking too long. Please try a more specific question."})
-                return
-            if time.monotonic() >= deadline:
-                yield line({"type": "error", "message": "This search is taking too long. Please try a more specific question."})
-                return
-            yield line(event)
-            if event["type"] in ("result", "error"):
-                return
+        try:
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=max(0.1, deadline - time.monotonic()))
+                except asyncio.TimeoutError:
+                    yield line({"type": "error", "message": "This search is taking too long. Please try a more specific question."})
+                    return
+                if time.monotonic() >= deadline:
+                    yield line({"type": "error", "message": "This search is taking too long. Please try a more specific question."})
+                    return
+                yield line(event)
+                if event["type"] in ("result", "error"):
+                    return
+        finally:
+            stopped.set()
 
     return StreamingResponse(
         events(), media_type="application/x-ndjson",

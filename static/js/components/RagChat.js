@@ -1,4 +1,4 @@
-import { formatMarkdown } from "../utils/helpers.js?v=20261025-clean";
+import { formatMarkdown } from "../utils/helpers.js?v=20261025-stream";
 
 /**
  * Web Component for RAG Chat interface.
@@ -136,6 +136,7 @@ class RagChat extends HTMLElement {
         const feed = this.querySelector("#message-feed");
         const wrapper = document.createElement("div");
         wrapper.className = `message-wrapper ${sender}`;
+        wrapper.answerSources = sources;
 
         const bubble = document.createElement("div");
         bubble.className = "message-bubble";
@@ -149,7 +150,7 @@ class RagChat extends HTMLElement {
                 const reference = event.target.closest("button[data-source-index]");
                 if (reference && bubble.contains(reference)) {
                     this.dispatchEvent(new CustomEvent("source-citation", {
-                        detail: { index: Number(reference.dataset.sourceIndex), sources }, bubbles: true
+                        detail: { index: Number(reference.dataset.sourceIndex), sources: wrapper.answerSources }, bubbles: true
                     }));
                 }
             });
@@ -158,6 +159,27 @@ class RagChat extends HTMLElement {
         wrapper.appendChild(bubble);
         feed.appendChild(wrapper);
         this.scrollToBottom();
+        return wrapper;
+    }
+
+    updateStreamingMessage(wrapper, text, sources, complete = false) {
+        wrapper.answerSources = sources;
+        const feed = this.querySelector("#message-feed");
+        const followAnswer = feed.scrollHeight - feed.scrollTop - feed.clientHeight <= 80;
+        const bubble = wrapper.querySelector(".message-bubble");
+        bubble.setAttribute("aria-busy", String(!complete));
+        bubble.innerHTML = formatMarkdown(text);
+        if (followAnswer) this.scrollToBottom();
+    }
+
+    markMessageIncomplete(wrapper) {
+        const bubble = wrapper.querySelector(".message-bubble");
+        bubble.setAttribute("aria-busy", "false");
+        const notice = document.createElement("p");
+        notice.className = "stream-error";
+        notice.setAttribute("role", "status");
+        notice.textContent = "This answer is incomplete. Please try again.";
+        bubble.appendChild(notice);
     }
 
     /**

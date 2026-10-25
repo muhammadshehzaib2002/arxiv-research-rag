@@ -115,6 +115,26 @@ Open `http://localhost:8000` in your browser once `docker compose logs -f web` s
 
 To inspect startup or query errors, run `docker compose logs -f web`. Press Ctrl+C to leave the log view. Stop the app with `docker compose down` (the database in `data/` remains on your computer).
 
+Answers stream over the existing `POST /api/query/stream` connection as newline-delimited JSON: `status`, `sources`, `delta` (new answer text), and a final `result` or `error`. Both local-paper and live-paper generation forward Gemini text as it arrives; cached answers and greetings can complete immediately. Citations remain usable during streaming. Only completed answers enter the semantic cache or browser conversation history; interrupted streams display an incomplete notice. Model retry/fallback is allowed before the first answer text, while an interruption after visible text ends the request to avoid joining different model answers. Streaming improves time to visible answer text after retrieval; it does not remove paper-search time.
+
+Deploy the updated backend and `static/` assets together, restart/rebuild your existing RAG service using its current server-specific port, and hard-refresh the browser. No new API key, dependency, database migration, or WebSocket service is required. The response sends `X-Accel-Buffering: no` and `Cache-Control: no-cache`. If a reverse proxy still batches the output, check the existing Nginx location that forwards `/api/query/stream` and configure these directives there (keep its working `proxy_pass` and headers):
+
+```nginx
+proxy_http_version 1.1;
+proxy_buffering off;
+proxy_cache off;
+gzip off;
+proxy_read_timeout 120s;
+```
+
+Use a proxy timeout longer than your `QUERY_TIMEOUT_SECONDS`, then validate with `nginx -t` before reloading Nginx. [Nginx documents buffering and the `X-Accel-Buffering` response header here](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffering). To check delivery after deployment, run this from the server; a fresh, uncached research query should produce `delta` lines before its final `result`:
+
+```bash
+curl -N --fail-with-body https://arxiv.shehzaib.com/api/query/stream \
+  -H 'Content-Type: application/json' \
+  --data '{"query":"Compare retrieval methods for scientific question answering"}'
+```
+
 ---
 
 For a public website, set `RAG_AUTH_MODE=public` in the running server's environment. Visitors can browse papers, view corpus/graph information, and chat without a token. Set a strong `RAG_API_TOKEN` for administrator access to evaluation results, evaluation runs, and `/api/metrics`; these routes stay blocked if no administrator token is configured. The evaluation dashboard loads only when opened, so it does not trigger a login on the public chat page. Keep this token on the server and enter it only for administration; it is never embedded in frontend code.
@@ -142,6 +162,7 @@ Existing embeddings cannot recover page positions that were discarded. To migrat
 
 ## Change Log & Execution History
 
+- [2026-10-25] Added real Gemini answer streaming for local and live research with incremental Markdown rendering, source events, interruption handling, completed-only cache/history writes, stream regression checks, and reverse-proxy deployment guidance.
 - [2026-10-25] Removed standalone decorative dash separators from rendered answers for cleaner reading, preserving dashes in prose and code and refreshing browser asset versions.
 - [2026-10-25] Replaced regex answer formatting with safe self-hosted Markdown/math rendering, cleaned answer typography, grouped paper sources while preserving citation IDs, scoped citations to each answer, and restored visible accessible source controls and mobile navigation.
 - [2026-10-25] Reduced query preparation work by sharing/reusing local embeddings, warming serving-process models, defaulting to the lean graph, reusing graph traversals, locking lazy initialization, and logging individual preparation stages.

@@ -14,8 +14,8 @@ from rag_system.knowledge_graph import AcademicKnowledgeGraph
 
 
 class QueryPreparationTests(unittest.TestCase):
-    def run_query(self, history=None, kg=None):
-        cache = Mock()
+    def run_query(self, history=None, kg=None, on_token=None, on_sources=None, generate=None, cache=None):
+        cache = cache or Mock()
         vector = np.array([1.0, 0.0], dtype=np.float32)
         cache.get_embedding.return_value = vector
         cache.lookup.return_value = (False, None, [], 0.0, None)
@@ -33,7 +33,7 @@ class QueryPreparationTests(unittest.TestCase):
                 ("get_parent_contexts", Mock(return_value={})),
                 ("get_knowledge_graph", Mock(return_value=kg or SimpleNamespace(is_loaded=False))),
                 ("search_fts", Mock(return_value=[])),
-                ("generate_content", Mock(return_value=SimpleNamespace(text="Grounded answer"))),
+                ("generate_content", generate or Mock(return_value=SimpleNamespace(text="Grounded answer"))),
                 ("rephrase_query_with_history", Mock(return_value="Explain Paper B limitations")),
                 ("EMBEDDING_PROVIDER", "local"), ("RAG_SPARSE_ONLY", False),
             ):
@@ -41,9 +41,39 @@ class QueryPreparationTests(unittest.TestCase):
             stack.enter_context(patch.object(query_rag.os.path, "exists", return_value=True))
             with self.assertLogs("rag.events", level="INFO") as logs:
                 result = query_rag.query_rag(collection, "Explain research evidence", chat_history=history,
-                                             enable_mcp_fallback=False)
+                                             enable_mcp_fallback=False, on_token=on_token, on_sources=on_sources)
         self.assertEqual(result[0], "Grounded answer")
         return cache, collection, vector, logs.output
+
+    def test_grounded_answer_streams_sources_first_and_caches_only_complete_text(self):
+        events = []
+        def generate(prompt, on_token, **kwargs):
+            self.assertIn("Paper evidence", prompt)
+            self.assertEqual(events[0][0], "sources")
+            on_token("Grounded ")
+            on_token("answer")
+            return SimpleNamespace(text="Grounded answer")
+        cache, _, _, _ = self.run_query(
+            generate=generate, on_token=lambda text: events.append(("delta", text)),
+            on_sources=lambda sources: events.append(("sources", sources)))
+        self.assertEqual([event[0] for event in events], ["sources", "delta", "delta"])
+        self.assertEqual(cache.store.call_args.args[1], "Grounded answer")
+        self.assertEqual(cache.store.call_args.args[2], events[0][1])
+
+    def test_interrupted_answer_is_never_cached(self):
+        cache = Mock()
+        generate = Mock(side_effect=query_rag.StreamInterruptedError("Stream interrupted"))
+        with self.assertRaises(query_rag.StreamInterruptedError):
+            self.run_query(cache=cache, generate=generate, on_token=lambda text: None)
+        cache.store.assert_not_called()
+
+    def test_generation_errors_do_not_become_successful_stream_results(self):
+        for error in (TimeoutError("provider timeout"), RuntimeError("provider unavailable")):
+            with self.subTest(error=error):
+                cache = Mock()
+                with self.assertRaises(type(error)):
+                    self.run_query(cache=cache, generate=Mock(side_effect=error), on_token=lambda text: None)
+                cache.store.assert_not_called()
 
     def test_one_local_embedding_is_reused_by_cache_and_dense_retrieval(self):
         cache, collection, vector, _ = self.run_query()

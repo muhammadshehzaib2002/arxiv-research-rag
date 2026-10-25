@@ -1,6 +1,6 @@
-import { escapeHTML } from "../utils/helpers.js?v=20261025-clean";
-import { fetchLatestEval, fetchEvalHistory, runEval } from "../services/api.js?v=20261025-public";
-import { showToast } from "../utils/helpers.js?v=20261025-clean";
+import { escapeHTML } from "../utils/helpers.js?v=20261025-stream";
+import { fetchLatestEval, fetchEvalHistory, runEval } from "../services/api.js?v=20261025-stream";
+import { showToast } from "../utils/helpers.js?v=20261025-stream";
 
 /**
  * Web Component for RAG Triad Evaluation Dashboard.

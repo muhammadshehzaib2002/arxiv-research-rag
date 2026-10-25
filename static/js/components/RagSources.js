@@ -1,4 +1,4 @@
-import { formatRelevanceScore, escapeHTML, safeExternalUrl } from "../utils/helpers.js?v=20261025-clean";
+import { formatRelevanceScore, escapeHTML, safeExternalUrl } from "../utils/helpers.js?v=20261025-stream";
 
 /**
  * Web Component for slide-out Sources panel.

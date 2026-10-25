@@ -62,3 +62,95 @@ class OperationsTests(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 generation.generate_content("prompt")
         model.assert_not_called()
+
+    @staticmethod
+    def text_chunk(text):
+        return SimpleNamespace(candidates=[SimpleNamespace(content=SimpleNamespace(
+            parts=[SimpleNamespace(text=text)]))])
+
+    def test_stream_forwards_text_before_completion_and_records_final_usage(self):
+        received = []
+        def chunks():
+            yield self.text_chunk("First ")
+            self.assertEqual(received, ["First "])
+            yield self.text_chunk("answer")
+            yield SimpleNamespace(candidates=[])  # Usage-only chunks have no text.
+        usage = SimpleNamespace(prompt_token_count=10, candidates_token_count=5, total_token_count=15)
+        class Response:
+            usage_metadata = usage
+            def __iter__(self):
+                return chunks()
+        model = Mock()
+        model.generate_content.return_value = Response()
+        with patch.object(generation.genai, "GenerativeModel", return_value=model):
+            result = generation.generate_content("prompt", model_name="primary", on_token=received.append)
+        self.assertEqual(result.text, "First answer")
+        self.assertEqual(received, ["First ", "answer"])
+        self.assertTrue(model.generate_content.call_args.kwargs["stream"])
+        self.assertEqual(obs.metrics_snapshot()["generation_models"]["primary"]["total_tokens"], 15)
+
+    def test_stream_failure_before_text_can_use_fallback(self):
+        def failed_stream():
+            raise RuntimeError("503 unavailable")
+            yield
+        primary, fallback = Mock(), Mock()
+        primary.generate_content.side_effect = lambda *a, **k: failed_stream()
+        fallback.generate_content.return_value = type("Response", (), {
+            "__iter__": lambda stream: iter([self.text_chunk("Fallback answer")]), "usage_metadata": None})()
+        received = []
+        with patch.dict(os.environ, {"LLM_FALLBACK_MODELS": "fallback"}), patch.object(
+            generation.genai, "GenerativeModel", side_effect=lambda model_name: primary if model_name == "primary" else fallback
+        ), patch.object(generation.time, "sleep"):
+            answer = generation.generate_content("prompt", model_name="primary", on_token=received.append)
+        self.assertEqual(answer.text, "Fallback answer")
+        self.assertEqual(received, ["Fallback answer"])
+        self.assertEqual(primary.generate_content.call_count, 2)
+
+    def test_partial_stream_is_not_retried_or_combined_with_fallback(self):
+        def interrupted():
+            yield self.text_chunk("Unfinished ")
+            raise RuntimeError("503 unavailable")
+        model = Mock()
+        model.generate_content.return_value = type("Response", (), {
+            "__iter__": lambda stream: interrupted(), "usage_metadata": None})()
+        received = []
+        with patch.dict(os.environ, {"LLM_FALLBACK_MODELS": "fallback"}), patch.object(
+            generation.genai, "GenerativeModel", return_value=model
+        ) as create:
+            with self.assertRaises(generation.StreamInterruptedError):
+                generation.generate_content("prompt", model_name="primary", on_token=received.append)
+        self.assertEqual(received, ["Unfinished "])
+        create.assert_called_once_with(model_name="primary")
+        model.generate_content.assert_called_once()
+
+    def test_installed_gemini_sdk_stream_shapes_and_usage_are_supported(self):
+        from google.generativeai import protos
+        from google.generativeai.types import GenerateContentResponse
+        def chunk(text):
+            return protos.GenerateContentResponse(candidates=[protos.Candidate(
+                content=protos.Content(parts=[protos.Part(text=text)]))])
+        stream = GenerateContentResponse.from_iterator(iter([
+            chunk("First "), chunk("answer"), protos.GenerateContentResponse(
+                usage_metadata={"prompt_token_count": 10, "candidates_token_count": 5, "total_token_count": 15})]))
+        model = Mock()
+        model.generate_content.return_value = stream
+        received = []
+        with patch.object(generation.genai, "GenerativeModel", return_value=model):
+            result = generation.generate_content("prompt", model_name="primary", on_token=received.append)
+        self.assertEqual(received, ["First ", "answer"])
+        self.assertEqual(result.text, "First answer")
+        self.assertEqual(result.usage_metadata.total_token_count, 15)
+
+    def test_deadline_mid_stream_keeps_late_tokens_out_of_the_answer(self):
+        def chunks():
+            yield self.text_chunk("First ")
+            set_deadline(time.monotonic() - 1)
+            yield self.text_chunk("too late")
+        model = Mock()
+        model.generate_content.return_value = type("Response", (), {
+            "__iter__": lambda stream: chunks(), "usage_metadata": None})()
+        received = []
+        with patch.object(generation.genai, "GenerativeModel", return_value=model):
+            with self.assertRaises(generation.StreamInterruptedError):
+                generation.generate_content("prompt", model_name="primary", on_token=received.append)
+        self.assertEqual(received, ["First "])
