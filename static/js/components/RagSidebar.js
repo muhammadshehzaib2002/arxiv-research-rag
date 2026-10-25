@@ -17,7 +17,7 @@ class RagSidebar extends HTMLElement {
                     <h1>arXiv RAG</h1>
                     <span class="subtitle">Research Explorer</span>
                 </div>
-                <button id="close-filters-btn" class="btn sidebar-mobile-close" aria-label="Close navigation and filters">
+                <button type="button" id="close-filters-btn" class="btn sidebar-mobile-close" aria-label="Close navigation and filters">
                     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
                 </button>
             </div>

@@ -84,6 +84,10 @@ try {
     const toggle = chat.querySelector("#toggle-sources-btn");
     const filters = document.querySelector("#toggle-filters-btn");
     const sidebar = document.querySelector("rag-sidebar");
+    assert.equal(window.getComputedStyle(filters).display, "none",
+        "The mobile menu button must not become a stretched desktop flex column.");
+    assert.equal(window.getComputedStyle(sidebar.querySelector("#close-filters-btn")).display, "none",
+        "The mobile close button must stay hidden in the desktop sidebar.");
     filters.click();
     assert.ok(sidebar.classList.contains("mobile-open"));
     sidebar.querySelector("#close-filters-btn").click();

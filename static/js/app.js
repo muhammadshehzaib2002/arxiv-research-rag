@@ -2,7 +2,7 @@ import { fetchPapers, fetchStats, queryRAG } from "./services/api.js?v=20261025-
 import { showToast } from "./utils/helpers.js?v=20261025-stream";
 
 // Import Web Components to register them
-import "./components/RagSidebar.js?v=20261025-stream";
+import "./components/RagSidebar.js?v=20261025-menu";
 import "./components/RagChat.js?v=20261025-stream";
 import "./components/RagSources.js?v=20261025-stream";
 import "./components/RagEvaluation.js?v=20261025-stream";

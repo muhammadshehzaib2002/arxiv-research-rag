@@ -162,6 +162,7 @@ Existing embeddings cannot recover page positions that were discarded. To migrat
 
 ## Change Log & Execution History
 
+- [2026-10-25] Fixed mobile navigation controls overriding desktop visibility and stretching into a white page-height bar, added compact dark button styles with keyboard focus, and refreshed cached UI assets.
 - [2026-10-25] Added real Gemini answer streaming for local and live research with incremental Markdown rendering, source events, interruption handling, completed-only cache/history writes, stream regression checks, and reverse-proxy deployment guidance.
 - [2026-10-25] Removed standalone decorative dash separators from rendered answers for cleaner reading, preserving dashes in prose and code and refreshing browser asset versions.
 - [2026-10-25] Replaced regex answer formatting with safe self-hosted Markdown/math rendering, cleaned answer typography, grouped paper sources while preserving citation IDs, scoped citations to each answer, and restored visible accessible source controls and mobile navigation.

@@ -117,7 +117,34 @@ body {
     position: relative;
 }
 
-.mobile-filters, .sidebar-mobile-close { display: none; }
+.btn.mobile-filters,
+.btn.sidebar-mobile-close {
+    display: none;
+    appearance: none;
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+    flex: 0 0 40px;
+    align-self: center;
+    justify-content: center;
+    padding: 0;
+    border: 1px solid var(--border-light);
+    border-radius: 10px;
+    background: #141422;
+    color: var(--text-main);
+}
+
+.btn.mobile-filters:hover,
+.btn.sidebar-mobile-close:hover {
+    background: #202035;
+}
+
+.btn.mobile-filters:focus-visible,
+.btn.sidebar-mobile-close:focus-visible {
+    outline: 2px solid var(--text-primary);
+    outline-offset: 3px;
+}
 
 /* ----------------------------------------------------
    Sidebar Styles
@@ -844,8 +871,8 @@ input[type="range"] {
         visibility: hidden;
     }
     .sidebar.mobile-open { transform: translateX(0); visibility: visible; box-shadow: 20px 0 80px #0009; }
-    .mobile-filters { display: flex; position: absolute; top: 20px; left: 14px; z-index: 15; width: 36px; height: 36px; padding: 0; justify-content: center; background: #ffffff06; color: var(--text-main); }
-    .sidebar-mobile-close { display: flex; padding: 6px; margin-left: auto; background: transparent; color: var(--text-muted); }
+    .btn.mobile-filters { display: flex; position: absolute; top: 20px; left: 14px; z-index: 15; }
+    .btn.sidebar-mobile-close { display: flex; margin-left: auto; }
     .chat-header { padding: 0 16px 0 62px; gap: 12px; }
     .chat-title-info h2 { font-size: 14px; }
     .chat-title-info p { display: none; }
