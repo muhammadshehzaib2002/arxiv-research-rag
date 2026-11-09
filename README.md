@@ -96,6 +96,8 @@ This repository includes a native **Model Context Protocol (MCP)** implementatio
 
 Start the web app from the project root with `python -m rag_system.app`.
 
+**Reviewing off-topic papers.** Before the live relevance check existed, every live result was auto-ingested, so a library may hold unrelated papers. `python -m scripts.find_offtopic_papers` (in Docker: `docker compose exec web python -m scripts.find_offtopic_papers`) scores each paper's title and the start of its abstract against the topics in `scripts/batch_ingestion.py` with the local reranker (never Cohere), and lists papers whose best match is below the relevance cutoff, with their closest topic and arXiv categories. It only reads; nothing is removed. Add topics your library also covers with `--topic "Computer vision"` (repeatable), list every paper with `--all`, and save the report with `--json report.json`. Papers stop being scored once a topic matches, so time grows mainly with the number of doubtful papers; progress is printed per topic.
+
 Source `relevance_score` values are retrieval ranking signals on a 0–1 scale, **not probabilities that an answer is correct**. Cohere and FlashRank bounded scores are preserved; Sentence Transformers is explicitly asked for logits and receives one sigmoid transformation. The API no longer returns synthetic `confidence` or `distance` fields; unscored live sources have null `relevance_score`, `rerank_score`, and `rrf_score`. Existing semantic cache entries from the old scoring scheme are ignored.
 
 `REFUSAL_THRESHOLD` remains the global relevance cutoff (default `0.70`). Optional `REFUSAL_THRESHOLD_COHERE`, `REFUSAL_THRESHOLD_SENTENCE_TRANSFORMERS`, and `REFUSAL_THRESHOLD_FLASHRANK` override it for each provider. These defaults are heuristics: rerun `python -m scripts.calibrate_threshold` on representative questions after changing provider, model, or scoring version. Old calibration results used the previous scoring scheme and should not be reused. See the [Sentence Transformers activation documentation](https://sbert.net/docs/package_reference/cross_encoder/model.html) and [Cohere threshold guidance](https://docs.cohere.com/v1/docs/reranking-best-practices).
@@ -193,6 +195,7 @@ Deploying: this adds the `langgraph` dependency, so rebuild the image (`docker c
 
 ## Change Log & Execution History
 
+- [2026-11-09] Added `scripts.find_offtopic_papers`, a read-only report that scores every library paper against the library's topics with the local reranker and lists papers matching none, so junk saved by the old unfiltered live fallback can be reviewed before removal.
 - [2026-11-09] Chat's live MCP fallback now reranks live abstracts and drops off-topic papers before answering or auto-ingesting them, sharing one relevance check with deep research; previously every live result was used and saved, letting unrelated papers accumulate in the library.
 - [2026-11-09] Improved deep research retrieval after live testing: planner queries must be short and self-contained, each search spreads its passages across different papers, and live MCP results are reranked so off-topic papers are neither used nor auto-ingested.
 - [2026-11-09] Fixed the PDF chunker stopping after the first paper of every batch (it printed a word count from a variable removed in the page-provenance change); added a regression test that chunks several papers.
