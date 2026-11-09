@@ -14,6 +14,7 @@ This repository provides twin implementations in **JavaScript (Node.js/Bun)** an
 
 ```
 ├── rag_system/            # Python app, RAG logic, MCP server, and shared modules
+│   └── research/          # Multi-agent deep research (LangGraph agents + harness)
 ├── scripts/               # Python download, indexing, evaluation, and migration commands
 ├── tests/                 # Python tests
 ├── arxiv_downloader.js    # Node.js paper downloader
@@ -153,6 +154,36 @@ Set `PDF_OCR_ENABLED=1` for scanned text (requires Tesseract; included in the Do
 
 Existing embeddings cannot recover page positions that were discarded. To migrate existing PDFs, explicitly run `python -m scripts.pdf_chunker --reprocess` and then `python -m scripts.populate_db --refresh`. Refresh recomputes embeddings and replaces obsolete chunk IDs; back up your corpus before a large migration. These potentially long indexing commands are not run automatically by the web app or this change.
 
+### 5. Deep research (multi-agent mode)
+
+Turn on **Deep research** under the chat box (or call `POST /api/research/stream`) for questions that need more than one search, such as "Find papers on RAG evaluation, compare their methods, and identify research gaps". Instead of one retrieval and one answer, a team of agents works through the question and writes a cited report:
+
+```
+plan ─► retrieve × N (same time) ─► collect ─► analyze ─► compare  ┐
+                                       │                 find_gaps ┴─► write ─► verify
+                                       └─ no evidence ─► refusal (nothing generated)
+```
+
+| Agent | Job |
+|---|---|
+| Planner | Splits the request into up to `RESEARCH_MAX_SUBQUESTIONS` focused searches (uses conversation history for follow-ups). |
+| Retriever (one per sub-question, run at the same time) | Runs the existing hybrid search + reranker; matches below the relevance cutoff are discarded, and live arXiv/Semantic Scholar search over MCP covers gaps when allowed. |
+| Collector | Merges evidence so every sub-question is represented, removes duplicates, and numbers sources 1..N. |
+| Analyst | Extracts each paper's problem, method, evaluation, findings and limitations. |
+| Comparator / Gap finder (run at the same time) | Compares the papers and lists open problems, each tied to the sources that show it. |
+| Writer | Streams a Markdown report (Summary, Papers and methods, Comparison, Research gaps, Future directions) citing `[Source n]`. |
+| Citation checker | Flags citations to sources that don't exist, reports with no citations, and claims the cited text does not support. |
+
+The **harness** (`rag_system/research/harness.py`) keeps the agents reliable: every agent's JSON output is validated against a Pydantic schema with one repair retry; analysis, comparison and gap items that cite no real source are dropped; a per-run model-call budget always keeps one call for the writer; evidence is trimmed to a context budget so every source still appears; the request deadline applies to every step; and a failing planner, analyst, comparator, gap finder or checker degrades the run instead of failing it (only the writer is required). Each step is logged as a `research_agent` event with its duration, streamed to the browser as an `agent` event, and returned in the final result's `trace`. Gemini retries, fallback models and token/cost metrics come from the existing generation layer.
+
+The stream uses the same newline-delimited JSON as chat, plus `plan` (the sub-questions) and `agent` (step status) events. The final `result` adds `plan`, `verification` (`verified`, `needs_review` or `unchecked`, with the flagged claims), `trace` and `model_calls`. A normal run makes 6 model calls (7 with conversation history); reports are not stored in the semantic cache.
+
+Settings (see `.env.example`): `RESEARCH_TIMEOUT_SECONDS` (default 150), `RESEARCH_AGENT_TIMEOUT_SECONDS` (45 per call), `RESEARCH_MAX_LLM_CALLS` (12), `RESEARCH_MAX_SOURCES` (8), `RESEARCH_MAX_CONTEXT_CHARS` (24000), `RESEARCH_MAX_CONCURRENCY` (3 searches at once), `RESEARCH_MAX_CONCURRENT_RUNS` (2 runs per process) and `RAG_RESEARCH_RATE_LIMIT_PER_HOUR` (20 runs per client per hour, separate from the per-minute API limit). In `public` mode the research endpoint is open like chat; in `token` mode it needs the token.
+
+Deploying: this adds the `langgraph` dependency, so rebuild the image (`docker compose up -d --build --force-recreate web`). If Nginx fronts the app, give `/api/research/stream` the same unbuffered settings as `/api/query/stream`, with `proxy_read_timeout` above `RESEARCH_AGENT_TIMEOUT_SECONDS` (the longest silent gap between events).
+
+---
+
 ## Workflow Details
 
 1. **Download Phase**: The downloaders query the arXiv API, fetch matching papers, save their metadata to `data/papers_metadata.json`, and download the PDFs to `data/papers/`.
@@ -162,6 +193,7 @@ Existing embeddings cannot recover page positions that were discarded. To migrat
 
 ## Change Log & Execution History
 
+- [2026-11-09] Added multi-agent deep research: LangGraph planner, parallel retrievers with live fallback, analyst, comparator, gap finder, streamed report writer and citation checker, with a harness for validated outputs, call budgets, context limits, deadlines and per-agent tracing; new `/api/research/stream` endpoint with its own rate limit, a Deep research chat switch, and the retrieval steps of `query_rag` moved into a reusable `retrieve_sources` with unchanged chat behaviour.
 - [2026-10-25] Fixed mobile navigation controls overriding desktop visibility and stretching into a white page-height bar, added compact dark button styles with keyboard focus, and refreshed cached UI assets.
 - [2026-10-25] Added real Gemini answer streaming for local and live research with incremental Markdown rendering, source events, interruption handling, completed-only cache/history writes, stream regression checks, and reverse-proxy deployment guidance.
 - [2026-10-25] Removed standalone decorative dash separators from rendered answers for cleaner reading, preserving dashes in prose and code and refreshing browser asset versions.

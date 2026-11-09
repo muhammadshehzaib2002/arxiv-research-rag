@@ -11,6 +11,7 @@ import re
 import json
 import inspect
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 from contextlib import closing
 from rank_bm25 import BM25Okapi
@@ -653,6 +654,319 @@ Answer:"""
         print(f"⚠️ Failed during live MCP fallback: {e}")
         return None, None
 
+@dataclass
+class RetrievalResult:
+    """Ranked local evidence. status: ok, empty, no_reranker or no_contexts."""
+    status: str
+    sources: list
+    context_blocks: list
+    query_vector: object = None
+
+
+def retrieve_sources(collection, query_text, num_results=3, paper_id=None, published_after=None,
+                     min_pages=None, bm25=None, bm25_chunks=None, query_vector=None, cache=None):
+    """Hybrid search, reranking and parent lookup without answer generation.
+    Shared by the chat pipeline and the research agents; respects the active deadline."""
+    fts_db_path = os.path.join("data", "bm25_fts.db")
+    has_fts_db = os.path.exists(fts_db_path)
+
+    # 1. Fetch in-memory BM25 index only as a fallback if SQLite FTS5 database does not exist
+    if not has_fts_db and (bm25 is None or bm25_chunks is None):
+        bm25, bm25_chunks = get_bm25_index()
+
+    # 2. Construct filter (where clause) for Chroma DB
+    where_clauses = []
+    if paper_id:
+        where_clauses.append({"paper_id": {"$eq": paper_id}})
+    if min_pages is not None:
+        where_clauses.append({"total_pages": {"$gte": int(min_pages)}})
+    if published_after:
+        pub_int = date_to_int(published_after)
+        if pub_int > 0:
+            where_clauses.append({"published_int": {"$gte": pub_int}})
+        
+    where = None
+    if len(where_clauses) == 1:
+        where = where_clauses[0]
+    elif len(where_clauses) > 1:
+        where = {"$and": where_clauses}
+        
+    # Retrieve more candidates (e.g. 30) for blending and cross-encoder reranking
+    fetch_results = max(num_results * 6, 30)
+        
+    # --- DENSE RETRIEVAL (Chroma) ---
+    retrieval_started = time.monotonic()
+    dense_candidates = []
+    try:
+        if RAG_SPARSE_ONLY:
+            results = None
+        elif EMBEDDING_PROVIDER == "local":
+            if query_vector is None:
+                with timed_stage("embedding"):
+                    query_vector = (cache or get_semantic_cache()).get_embedding(query_text)
+            with timed_stage("dense_search"):
+                results = collection.query(
+                    **({"query_embeddings": [query_vector]} if query_vector is not None
+                       else {"query_texts": [query_text]}),
+                    n_results=fetch_results,
+                    where=where
+                )
+        else:
+            if query_vector is None:
+                query_vector = get_query_embedding(query_text)
+            with timed_stage("dense_search"):
+                results = collection.query(
+                    query_embeddings=[query_vector],
+                    n_results=fetch_results,
+                    where=where
+                )
+        
+        if results and results['documents'] and len(results['documents'][0]) > 0:
+            docs = results['documents'][0]
+            metadatas = results['metadatas'][0]
+            distances = results['distances'][0]
+            ids = results['ids'][0]
+            
+            for doc, meta, dist, cid in zip(docs, metadatas, distances, ids):
+                dense_candidates.append({
+                    "chunk_id": cid,
+                    "text": doc,
+                    "metadata": meta,
+                    "distance": dist
+                })
+    except Exception as e:
+        print(f"⚠️ Dense search error: {e}")
+
+    # --- SPARSE RETRIEVAL (BM25 via SQLite FTS5 or in-memory fallback) ---
+    sparse_candidates = []
+    if has_fts_db:
+        with timed_stage("sparse_search"):
+            sparse_candidates = search_fts(
+                query_text=query_text,
+                num_results=fetch_results,
+                paper_id=paper_id,
+                published_after=published_after,
+                min_pages=min_pages,
+                db_path=fts_db_path
+            )
+    elif bm25 is not None and bm25_chunks is not None:
+        try:
+            tokenized_query = tokenize_text(query_text)
+            scores = bm25.get_scores(tokenized_query)
+            
+            # Pair scores with chunk objects and apply metadata filters
+            scored_chunks = []
+            for idx, (chunk, score) in enumerate(zip(bm25_chunks, scores)):
+                if score <= 0.0:  # Skip chunks with zero keyword matches
+                    continue
+                # Apply metadata filters
+                if paper_id and chunk.get("paper_id") != paper_id:
+                    continue
+                if min_pages is not None and int(chunk.get("total_pages", 0)) < int(min_pages):
+                    continue
+                if published_after:
+                    pub_int = date_to_int(published_after)
+                    chunk_pub_int = chunk.get("published_int") or date_to_int(chunk.get("published", ""))
+                    if chunk_pub_int < pub_int:
+                        continue
+                scored_chunks.append((chunk, score, idx))
+                
+            # Sort by BM25 score descending
+            scored_chunks.sort(key=lambda x: x[1], reverse=True)
+            # Take top candidates
+            sparse_candidates = scored_chunks[:fetch_results]
+        except Exception as e:
+            print(f"⚠️ Sparse search error: {e}")
+
+    # Print diagnostic information to trace dense vs sparse retrieval candidates
+    print(f"ℹ️ Dense search retrieved {len(dense_candidates)} candidate(s). Top 3 IDs: {[c['chunk_id'] for c in dense_candidates[:3]]}")
+    print(f"ℹ️ Sparse search retrieved {len(sparse_candidates)} candidate(s). Top 3 IDs: {[c[0]['chunk_id'] for c in sparse_candidates[:3]]}")
+    print(f"[RAG timing] retrieval: {(time.monotonic() - retrieval_started) * 1000:.0f} ms", flush=True)
+    remaining_seconds()
+
+    # --- BLENDING (Reciprocal Rank Fusion) ---
+    if not dense_candidates and not sparse_candidates:
+        return RetrievalResult("empty", [], [], query_vector)
+
+    # Map chunk_ids to their ranks (1-indexed) in their respective result sets
+    dense_ranks = {c["chunk_id"]: i + 1 for i, c in enumerate(dense_candidates)}
+    sparse_ranks = {c[0]["chunk_id"]: i + 1 for i, c in enumerate(sparse_candidates)}
+    
+    all_candidate_ids = set(dense_ranks.keys()).union(sparse_ranks.keys())
+    
+    # Build a lookup for text and structured metadata
+    chunk_lookup = {}
+    for c in dense_candidates:
+        chunk_lookup[c["chunk_id"]] = {
+            "text": c["text"],
+            "metadata": c["metadata"],
+            "dense_dist": c["distance"]
+        }
+    for chunk, score, idx in sparse_candidates:
+        cid = chunk["chunk_id"]
+        if cid not in chunk_lookup:
+            authors_str = ", ".join(chunk["authors"]) if isinstance(chunk["authors"], list) else str(chunk.get("authors", ""))
+            meta = chunk_metadata(chunk)
+            chunk_lookup[cid] = {
+                "text": chunk["text"],
+                "metadata": meta,
+                "dense_dist": 1.0  # Max distance (0% similarity placeholder)
+            }
+            
+    # Calculate RRF scores
+    k = 60
+    rrf_scores = []
+    for cid in all_candidate_ids:
+        dense_rank = dense_ranks.get(cid)
+        sparse_rank = sparse_ranks.get(cid)
+        
+        dense_term = 1.0 / (k + dense_rank) if dense_rank is not None else 0.0
+        sparse_term = 1.0 / (k + sparse_rank) if sparse_rank is not None else 0.0
+        
+        score_rrf = dense_term + sparse_term
+        rrf_scores.append((cid, score_rrf))
+        
+    # Sort candidates by RRF score descending
+    rrf_scores.sort(key=lambda x: x[1], reverse=True)
+    
+    # Take top candidates for cross-encoder reranking
+    top_k_for_rerank = 30
+    rrf_candidates = rrf_scores[:top_k_for_rerank]
+    
+    # Construct passages list for the Reranker
+    passages = []
+    for cid, rrf_score in rrf_candidates:
+        item = chunk_lookup[cid]
+        passages.append({
+            "id": cid,
+            "text": item["text"],
+            "metadata": item["metadata"],
+            "rrf_score": rrf_score
+        })
+        
+    # --- CROSS-ENCODER RERANKING ---
+    with timed_stage("reranker_init"):
+        reranker = get_reranker()
+    if not reranker.is_active:
+        return RetrievalResult("no_reranker", [], [], query_vector)
+
+    with timed_stage("reranking"):
+        reranked_passages = reranker.rerank(query_text, passages)
+    remaining_seconds()
+    
+    # --- PARENT CONTEXT RETRIEVAL & DE-DUPLICATION ---
+    # Look up parent text from the registry (paper_parents.json) keyed by parent_id.
+    # This avoids embedding the full parent text in every child's metadata.
+    with timed_stage("parent_context"):
+        parent_registry = get_parent_contexts(p["metadata"].get("parent_id") for p in reranked_passages)
+
+    unique_parents = []
+    seen_parent_ids = set()
+    for p in reranked_passages:
+        pid = p["metadata"].get("parent_id")
+
+        # Resolve parent text: first try registry, fall back to legacy inline field (old DB rows)
+        parent_entry = parent_registry.get(pid) if pid else None
+        if parent_entry:
+            p["metadata"] = dict(p["metadata"], **{
+                key: parent_entry[key] for key in ("page_start", "page_end", "extraction_warning")
+                if parent_entry.get(key) is not None
+            })
+        p_text = (
+            parent_entry["text"]
+            if parent_entry
+            else p["metadata"].get("parent_text")  # legacy fallback for old Chroma rows
+        )
+
+        if pid and p_text:
+            # Parent-child chunk found
+            if pid not in seen_parent_ids:
+                seen_parent_ids.add(pid)
+                unique_parents.append({
+                    "chunk_id": p["id"],
+                    "text": p_text,  # Full parent text resolved from registry
+                    "metadata": p["metadata"],
+                    "score": p.get("score"),
+                    "relevance_score": p.get("relevance_score", 0.0),
+                    "reranker_provider": p.get("reranker_provider"),
+                    "rrf_score": p.get("rrf_score", 0.0)
+                })
+        else:
+            # Fallback: no parent context — use the child chunk text directly
+            cid = p["id"]
+            if cid not in seen_parent_ids:
+                seen_parent_ids.add(cid)
+                unique_parents.append({
+                    "chunk_id": cid,
+                    "text": p["text"],
+                    "metadata": p["metadata"],
+                    "score": p.get("score"),
+                    "relevance_score": p.get("relevance_score", 0.0),
+                    "reranker_provider": p.get("reranker_provider"),
+                    "rrf_score": p.get("rrf_score", 0.0)
+                })
+
+        if len(unique_parents) == num_results:
+            break
+            
+    print(f"ℹ️ Reranking finished. Selected {len(unique_parents)} unique parent contexts from {len(reranked_passages)} reranked candidates.")
+    
+    if not unique_parents:
+        return RetrievalResult("no_contexts", [], [], query_vector)
+
+    # Format context & capture sources
+    context_blocks = []
+    sources = []
+    
+    for i, item in enumerate(unique_parents):
+        doc = item["text"]
+        meta = item["metadata"]
+        
+        title = meta.get("title", "Unknown Title")
+        authors = meta.get("authors", "Unknown Authors")
+        pdf_url = meta.get("pdf_url", "")
+        source_paper_id = meta.get("paper_id", "")
+        chunk_idx = meta.get("chunk_index", 0)
+        page_start, page_end = meta.get("page_start"), meta.get("page_end")
+        if page_start:
+            pdf_url = pdf_url.split("#", 1)[0] + f"#page={page_start}" if pdf_url else ""
+        page_label = f"Page {page_start}" if page_start else "Page location unavailable (legacy extraction)"
+        warning = meta.get("extraction_warning", "")
+        coverage = warning or ("Text and detected table structure extracted." if page_start
+                               else "Legacy text extraction; table and visual coverage unknown.")
+        
+        # Relevance describes this query/passage match, not answer correctness.
+        raw_score = item["score"]
+        relevance_score = item["relevance_score"]
+        
+        block = (
+            f"Source [{i+1}]: {title} (ID: {source_paper_id}, Chunk: {chunk_idx})\n"
+            f"Authors: {authors}\n"
+            f"Location: {page_label}\n"
+            f"Extraction coverage: {coverage}\n"
+            f"Text content:\n{doc}\n"
+        )
+        context_blocks.append(block)
+        
+        sources.append({
+            "index": i + 1,
+            "title": title,
+            "authors": authors,
+            "pdf_url": pdf_url,
+            "paper_id": source_paper_id,
+            "page_start": page_start,
+            "page_end": page_end,
+            "extraction_warning": warning,
+            "relevance_score": relevance_score,
+            "reranker_provider": item["reranker_provider"],
+            "rrf_score": item["rrf_score"],
+            "rerank_score": raw_score,
+            "text": doc
+        })
+
+    return RetrievalResult("ok", sources, context_blocks, query_vector)
+
+
 def query_rag(collection, query_text, num_results=3, paper_id=None, published_after=None, min_pages=None, bm25=None, bm25_chunks=None, chat_history=None, enable_mcp_fallback=True, deadline=None, progress=None, use_cache=True, on_token=None, on_sources=None):
     # 1. Start timer immediately at the entry point for 100% honest latency accounting
     start_time = time.time()
@@ -767,125 +1081,15 @@ def query_rag(collection, query_text, num_results=3, paper_id=None, published_af
     )
     remaining_seconds()
 
-    fts_db_path = os.path.join("data", "bm25_fts.db")
-    has_fts_db = os.path.exists(fts_db_path)
+    retrieval = retrieve_sources(
+        collection, query_text, num_results=num_results, paper_id=paper_id,
+        published_after=published_after, min_pages=min_pages, bm25=bm25,
+        bm25_chunks=bm25_chunks, query_vector=query_vector, cache=cache,
+    )
+    query_vector = retrieval.query_vector
+    sources, context_blocks = retrieval.sources, retrieval.context_blocks
 
-    # 1. Fetch in-memory BM25 index only as a fallback if SQLite FTS5 database does not exist
-    if not has_fts_db and (bm25 is None or bm25_chunks is None):
-        bm25, bm25_chunks = get_bm25_index()
-
-    # 2. Construct filter (where clause) for Chroma DB
-    where_clauses = []
-    if paper_id:
-        where_clauses.append({"paper_id": {"$eq": paper_id}})
-    if min_pages is not None:
-        where_clauses.append({"total_pages": {"$gte": int(min_pages)}})
-    if published_after:
-        pub_int = date_to_int(published_after)
-        if pub_int > 0:
-            where_clauses.append({"published_int": {"$gte": pub_int}})
-        
-    where = None
-    if len(where_clauses) == 1:
-        where = where_clauses[0]
-    elif len(where_clauses) > 1:
-        where = {"$and": where_clauses}
-        
-    # Retrieve more candidates (e.g. 30) for blending and cross-encoder reranking
-    fetch_results = max(num_results * 6, 30)
-        
-    # --- DENSE RETRIEVAL (Chroma) ---
-    retrieval_started = time.monotonic()
-    dense_candidates = []
-    try:
-        if RAG_SPARSE_ONLY:
-            results = None
-        elif EMBEDDING_PROVIDER == "local":
-            if query_vector is None:
-                with timed_stage("embedding"):
-                    query_vector = cache.get_embedding(query_text)
-            with timed_stage("dense_search"):
-                results = collection.query(
-                    **({"query_embeddings": [query_vector]} if query_vector is not None
-                       else {"query_texts": [query_text]}),
-                    n_results=fetch_results,
-                    where=where
-                )
-        else:
-            if query_vector is None:
-                query_vector = get_query_embedding(query_text)
-            with timed_stage("dense_search"):
-                results = collection.query(
-                    query_embeddings=[query_vector],
-                    n_results=fetch_results,
-                    where=where
-                )
-        
-        if results and results['documents'] and len(results['documents'][0]) > 0:
-            docs = results['documents'][0]
-            metadatas = results['metadatas'][0]
-            distances = results['distances'][0]
-            ids = results['ids'][0]
-            
-            for doc, meta, dist, cid in zip(docs, metadatas, distances, ids):
-                dense_candidates.append({
-                    "chunk_id": cid,
-                    "text": doc,
-                    "metadata": meta,
-                    "distance": dist
-                })
-    except Exception as e:
-        print(f"⚠️ Dense search error: {e}")
-
-    # --- SPARSE RETRIEVAL (BM25 via SQLite FTS5 or in-memory fallback) ---
-    sparse_candidates = []
-    if has_fts_db:
-        with timed_stage("sparse_search"):
-            sparse_candidates = search_fts(
-                query_text=query_text,
-                num_results=fetch_results,
-                paper_id=paper_id,
-                published_after=published_after,
-                min_pages=min_pages,
-                db_path=fts_db_path
-            )
-    elif bm25 is not None and bm25_chunks is not None:
-        try:
-            tokenized_query = tokenize_text(query_text)
-            scores = bm25.get_scores(tokenized_query)
-            
-            # Pair scores with chunk objects and apply metadata filters
-            scored_chunks = []
-            for idx, (chunk, score) in enumerate(zip(bm25_chunks, scores)):
-                if score <= 0.0:  # Skip chunks with zero keyword matches
-                    continue
-                # Apply metadata filters
-                if paper_id and chunk.get("paper_id") != paper_id:
-                    continue
-                if min_pages is not None and int(chunk.get("total_pages", 0)) < int(min_pages):
-                    continue
-                if published_after:
-                    pub_int = date_to_int(published_after)
-                    chunk_pub_int = chunk.get("published_int") or date_to_int(chunk.get("published", ""))
-                    if chunk_pub_int < pub_int:
-                        continue
-                scored_chunks.append((chunk, score, idx))
-                
-            # Sort by BM25 score descending
-            scored_chunks.sort(key=lambda x: x[1], reverse=True)
-            # Take top candidates
-            sparse_candidates = scored_chunks[:fetch_results]
-        except Exception as e:
-            print(f"⚠️ Sparse search error: {e}")
-
-    # Print diagnostic information to trace dense vs sparse retrieval candidates
-    print(f"ℹ️ Dense search retrieved {len(dense_candidates)} candidate(s). Top 3 IDs: {[c['chunk_id'] for c in dense_candidates[:3]]}")
-    print(f"ℹ️ Sparse search retrieved {len(sparse_candidates)} candidate(s). Top 3 IDs: {[c[0]['chunk_id'] for c in sparse_candidates[:3]]}")
-    print(f"[RAG timing] retrieval: {(time.monotonic() - retrieval_started) * 1000:.0f} ms", flush=True)
-    remaining_seconds()
-
-    # --- BLENDING (Reciprocal Rank Fusion) ---
-    if not dense_candidates and not sparse_candidates:
+    if retrieval.status == "empty":
         if live_fallback_allowed:
             live_answer, live_sources = fallback_to_live_mcp(
                 query_text,
@@ -901,66 +1105,7 @@ def query_rag(collection, query_text, num_results=3, paper_id=None, published_af
                 return live_answer, live_sources
         return "No relevant papers found matching your query or filters.", []
 
-    # Map chunk_ids to their ranks (1-indexed) in their respective result sets
-    dense_ranks = {c["chunk_id"]: i + 1 for i, c in enumerate(dense_candidates)}
-    sparse_ranks = {c[0]["chunk_id"]: i + 1 for i, c in enumerate(sparse_candidates)}
-    
-    all_candidate_ids = set(dense_ranks.keys()).union(sparse_ranks.keys())
-    
-    # Build a lookup for text and structured metadata
-    chunk_lookup = {}
-    for c in dense_candidates:
-        chunk_lookup[c["chunk_id"]] = {
-            "text": c["text"],
-            "metadata": c["metadata"],
-            "dense_dist": c["distance"]
-        }
-    for chunk, score, idx in sparse_candidates:
-        cid = chunk["chunk_id"]
-        if cid not in chunk_lookup:
-            authors_str = ", ".join(chunk["authors"]) if isinstance(chunk["authors"], list) else str(chunk.get("authors", ""))
-            meta = chunk_metadata(chunk)
-            chunk_lookup[cid] = {
-                "text": chunk["text"],
-                "metadata": meta,
-                "dense_dist": 1.0  # Max distance (0% similarity placeholder)
-            }
-            
-    # Calculate RRF scores
-    k = 60
-    rrf_scores = []
-    for cid in all_candidate_ids:
-        dense_rank = dense_ranks.get(cid)
-        sparse_rank = sparse_ranks.get(cid)
-        
-        dense_term = 1.0 / (k + dense_rank) if dense_rank is not None else 0.0
-        sparse_term = 1.0 / (k + sparse_rank) if sparse_rank is not None else 0.0
-        
-        score_rrf = dense_term + sparse_term
-        rrf_scores.append((cid, score_rrf))
-        
-    # Sort candidates by RRF score descending
-    rrf_scores.sort(key=lambda x: x[1], reverse=True)
-    
-    # Take top candidates for cross-encoder reranking
-    top_k_for_rerank = 30
-    rrf_candidates = rrf_scores[:top_k_for_rerank]
-    
-    # Construct passages list for the Reranker
-    passages = []
-    for cid, rrf_score in rrf_candidates:
-        item = chunk_lookup[cid]
-        passages.append({
-            "id": cid,
-            "text": item["text"],
-            "metadata": item["metadata"],
-            "rrf_score": rrf_score
-        })
-        
-    # --- CROSS-ENCODER RERANKING ---
-    with timed_stage("reranker_init"):
-        reranker = get_reranker()
-    if not reranker.is_active:
+    if retrieval.status == "no_reranker":
         refusal_msg = (
             "🛡️ [REFUSAL LADDER ACTIVATED - Unscored Relevance]\n\n"
             "No active reranker provider (Cohere, Sentence-Transformers, or FlashRank) is loaded to evaluate relevance scores.\n"
@@ -969,68 +1114,7 @@ def query_rag(collection, query_text, num_results=3, paper_id=None, published_af
         print(f"\n{refusal_msg}\n")
         return refusal_msg, []
 
-    with timed_stage("reranking"):
-        reranked_passages = reranker.rerank(query_text, passages)
-    remaining_seconds()
-    
-    # --- PARENT CONTEXT RETRIEVAL & DE-DUPLICATION ---
-    # Look up parent text from the registry (paper_parents.json) keyed by parent_id.
-    # This avoids embedding the full parent text in every child's metadata.
-    with timed_stage("parent_context"):
-        parent_registry = get_parent_contexts(p["metadata"].get("parent_id") for p in reranked_passages)
-
-    unique_parents = []
-    seen_parent_ids = set()
-    for p in reranked_passages:
-        pid = p["metadata"].get("parent_id")
-
-        # Resolve parent text: first try registry, fall back to legacy inline field (old DB rows)
-        parent_entry = parent_registry.get(pid) if pid else None
-        if parent_entry:
-            p["metadata"] = dict(p["metadata"], **{
-                key: parent_entry[key] for key in ("page_start", "page_end", "extraction_warning")
-                if parent_entry.get(key) is not None
-            })
-        p_text = (
-            parent_entry["text"]
-            if parent_entry
-            else p["metadata"].get("parent_text")  # legacy fallback for old Chroma rows
-        )
-
-        if pid and p_text:
-            # Parent-child chunk found
-            if pid not in seen_parent_ids:
-                seen_parent_ids.add(pid)
-                unique_parents.append({
-                    "chunk_id": p["id"],
-                    "text": p_text,  # Full parent text resolved from registry
-                    "metadata": p["metadata"],
-                    "score": p.get("score"),
-                    "relevance_score": p.get("relevance_score", 0.0),
-                    "reranker_provider": p.get("reranker_provider"),
-                    "rrf_score": p.get("rrf_score", 0.0)
-                })
-        else:
-            # Fallback: no parent context — use the child chunk text directly
-            cid = p["id"]
-            if cid not in seen_parent_ids:
-                seen_parent_ids.add(cid)
-                unique_parents.append({
-                    "chunk_id": cid,
-                    "text": p["text"],
-                    "metadata": p["metadata"],
-                    "score": p.get("score"),
-                    "relevance_score": p.get("relevance_score", 0.0),
-                    "reranker_provider": p.get("reranker_provider"),
-                    "rrf_score": p.get("rrf_score", 0.0)
-                })
-
-        if len(unique_parents) == num_results:
-            break
-            
-    print(f"ℹ️ Reranking finished. Selected {len(unique_parents)} unique parent contexts from {len(reranked_passages)} reranked candidates.")
-    
-    if not unique_parents:
+    if retrieval.status == "no_contexts":
         if live_fallback_allowed:
             mcp_ans, mcp_sources = fallback_to_live_mcp(query_text, original_user_query, num_results, chat_history, start_time, reason="Zero Local Contexts Extracted", progress=progress, **stream_callbacks)
             if mcp_ans is not None:
@@ -1043,55 +1127,6 @@ def query_rag(collection, query_text, num_results=3, paper_id=None, published_af
         print(f"\n{refusal_msg}\n")
         return refusal_msg, []
 
-    # Format context & capture sources
-    context_blocks = []
-    sources = []
-    
-    for i, item in enumerate(unique_parents):
-        doc = item["text"]
-        meta = item["metadata"]
-        
-        title = meta.get("title", "Unknown Title")
-        authors = meta.get("authors", "Unknown Authors")
-        pdf_url = meta.get("pdf_url", "")
-        paper_id = meta.get("paper_id", "")
-        chunk_idx = meta.get("chunk_index", 0)
-        page_start, page_end = meta.get("page_start"), meta.get("page_end")
-        if page_start:
-            pdf_url = pdf_url.split("#", 1)[0] + f"#page={page_start}" if pdf_url else ""
-        page_label = f"Page {page_start}" if page_start else "Page location unavailable (legacy extraction)"
-        warning = meta.get("extraction_warning", "")
-        coverage = warning or ("Text and detected table structure extracted." if page_start
-                               else "Legacy text extraction; table and visual coverage unknown.")
-        
-        # Relevance describes this query/passage match, not answer correctness.
-        raw_score = item["score"]
-        relevance_score = item["relevance_score"]
-        
-        block = (
-            f"Source [{i+1}]: {title} (ID: {paper_id}, Chunk: {chunk_idx})\n"
-            f"Authors: {authors}\n"
-            f"Location: {page_label}\n"
-            f"Extraction coverage: {coverage}\n"
-            f"Text content:\n{doc}\n"
-        )
-        context_blocks.append(block)
-        
-        sources.append({
-            "index": i + 1,
-            "title": title,
-            "authors": authors,
-            "pdf_url": pdf_url,
-            "paper_id": paper_id,
-            "page_start": page_start,
-            "page_end": page_end,
-            "extraction_warning": warning,
-            "relevance_score": relevance_score,
-            "reranker_provider": item["reranker_provider"],
-            "rrf_score": item["rrf_score"],
-            "rerank_score": raw_score,
-            "text": doc
-        })
 
     # --- REFUSAL LADDER: RUNG 2 (Relevance Floor / Insufficient Evidence) ---
     top_relevance = sources[0]["relevance_score"]

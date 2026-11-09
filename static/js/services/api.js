@@ -94,7 +94,21 @@ export async function fetchStats() {
  */
 export async function queryRAG(queryParams, onProgress = () => {}, onAnswer = () => {}) {
     console.log("📡 API: Submitting RAG query:", queryParams);
-    const response = await apiFetch("/api/query/stream", {
+    return streamEvents("/api/query/stream", queryParams, onProgress, onAnswer);
+}
+
+/**
+ * Run the multi-agent deep research pipeline.
+ * `onAgent` receives `plan` events (the sub-questions) and `agent` step events.
+ * @returns {Promise<Object>} Report, sources, plan, citation check and agent trace.
+ */
+export async function researchRAG(queryParams, onProgress = () => {}, onAnswer = () => {}, onAgent = () => {}) {
+    console.log("📡 API: Starting deep research:", queryParams);
+    return streamEvents("/api/research/stream", queryParams, onProgress, onAnswer, onAgent);
+}
+
+async function streamEvents(url, queryParams, onProgress, onAnswer, onAgent = () => {}) {
+    const response = await apiFetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(queryParams)
@@ -113,8 +127,12 @@ export async function queryRAG(queryParams, onProgress = () => {}, onAnswer = ()
         const event = JSON.parse(line);
         if (event.type === "status") onProgress(event.stage);
         if (event.type === "sources" || event.type === "delta") onAnswer(event);
+        if (event.type === "plan" || event.type === "agent") onAgent(event);
         if (event.type === "error") throw new Error(event.message || "The search could not be completed.");
-        if (event.type === "result") return { answer: event.answer, sources: event.sources || [] };
+        if (event.type === "result") {
+            const { type, ...result } = event;
+            return { ...result, sources: event.sources || [] };
+        }
         return null;
     }
 

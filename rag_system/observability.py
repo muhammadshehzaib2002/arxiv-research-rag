@@ -114,7 +114,8 @@ class ObservabilityMiddleware:
         finally:
             elapsed = round((time.monotonic() - started) * 1000, 2)
             path = scope.get("path", "")
-            path = path if path in {"/api/query", "/api/query/stream", "/api/eval/run", "/api/health", "/api/metrics"} else "/other"
+            path = path if path in {"/api/query", "/api/query/stream", "/api/research/stream",
+                                    "/api/eval/run", "/api/health", "/api/metrics"} else "/other"
             with _lock:
                 _counts["http_requests_total"] += 1
                 _counts[f"http_status_{status}"] += 1

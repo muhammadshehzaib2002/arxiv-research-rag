@@ -16,12 +16,20 @@ def public_research_request(method, path):
     """Allow only the research routes, leaving new/unknown routes protected."""
     path = path.rstrip("/")
     if method == "POST":
-        return path in {"/api/query", "/api/query/stream"}
+        return path in {"/api/query", "/api/query/stream", "/api/research/stream"}
     if method == "GET":
         return (path in {"/api/papers", "/api/stats", "/api/graph/stats"}
                 or path.startswith("/api/graph/paper/")
                 or path.startswith("/api/graph/author/"))
     return False
+
+
+def research_rate_limit():
+    """Deep research runs allowed per client per hour; unreadable values use the default of 20."""
+    try:
+        return max(1, int(os.getenv("RAG_RESEARCH_RATE_LIMIT_PER_HOUR", "20")))
+    except ValueError:
+        return 20
 
 
 def rate_allowed(client, group, limit, window=60, now=None):
@@ -70,6 +78,11 @@ async def guard_api(request, call_next):
             return JSONResponse({"detail": "Hosted API access requires RAG_API_TOKEN."}, 503)
     if request.url.path == "/api/eval/run" and not rate_allowed(client, "evaluation", 2, window=3600):
         return JSONResponse({"detail": "Evaluation limit reached."}, 429, headers={"Retry-After": "3600"})
+    # One research run makes several model calls, so it has its own hourly allowance.
+    if (request.url.path.rstrip("/") == "/api/research/stream"
+            and not rate_allowed(client, "research", research_rate_limit(), window=3600)):
+        return JSONResponse({"detail": "Deep research limit reached. Try again later."}, 429,
+                            headers={"Retry-After": "3600"})
     if request.method in {"POST", "PUT", "PATCH"}:
         body = bytearray()
         async for chunk in request.stream():

@@ -18,7 +18,9 @@ const chat = new RagChat();
 const input = { value: "", style: {} };
 const sendButton = {};
 const form = { setAttribute(name, value) { this[name] = value; } };
-chat.querySelector = selector => ({ "#chat-input": input, "#send-btn": sendButton, "#chat-form": form }[selector]);
+const researchToggle = { checked: false };
+chat.querySelector = selector => ({ "#chat-input": input, "#send-btn": sendButton, "#chat-form": form,
+    "#deep-research-toggle": researchToggle }[selector]);
 const messages = [];
 chat.appendMessage = (text, sender) => messages.push({ text, sender });
 chat.appendLoadingBubble = () => "loading";

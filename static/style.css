@@ -1532,3 +1532,108 @@ input[type="range"] {
     width: 100%;
 }
 
+
+/* ----------------------------------------------------
+   Deep research mode
+   ---------------------------------------------------- */
+.input-options {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 10px;
+    padding: 0 4px;
+}
+
+.mode-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    color: #c7d2fe;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.mode-toggle input {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+}
+
+.mode-switch {
+    position: relative;
+    width: 32px;
+    height: 18px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(129, 140, 248, 0.3);
+    transition: var(--transition-smooth);
+}
+
+.mode-switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--text-muted);
+    transition: var(--transition-smooth);
+}
+
+.mode-toggle input:checked + .mode-switch { background: #4f46e5; border-color: #818cf8; }
+.mode-toggle input:checked + .mode-switch::after { transform: translateX(14px); background: #fff; }
+.mode-toggle input:focus-visible + .mode-switch { outline: 2px solid #a5b4fc; outline-offset: 3px; }
+.mode-toggle input:disabled + .mode-switch { opacity: 0.5; }
+
+.mode-hint {
+    color: var(--text-muted);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.research-plan {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-light);
+    font-size: 13px;
+    color: var(--text-muted);
+}
+
+.research-plan p {
+    margin: 0 0 6px;
+    color: #c7d2fe;
+    font-weight: 600;
+}
+
+.research-plan ol { margin: 0; padding-left: 20px; line-height: 1.6; }
+
+/* The note sits on its own line under the report bubble. */
+.message-wrapper.ai { flex-wrap: wrap; }
+
+.verification-note {
+    flex-basis: 100%;
+    max-width: 100%;
+    margin-top: 8px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border-light);
+    background: #ffffff06;
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.verification-note .verification-title { margin: 0; font-weight: 600; }
+.verification-note ul { margin: 6px 0 0; padding-left: 18px; }
+.verification-note.verified { border-color: rgba(16, 185, 129, 0.35); color: #a7f3d0; }
+.verification-note.needs-review { border-color: rgba(251, 191, 36, 0.4); color: #fde68a; }
+.verification-note.unchecked { border-color: rgba(156, 163, 175, 0.35); }
+
+@media (max-width: 767px) {
+    .input-options { flex-wrap: wrap; gap: 4px 12px; }
+    .mode-hint { font-size: 11px; }
+}

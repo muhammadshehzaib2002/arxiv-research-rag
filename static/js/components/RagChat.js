@@ -48,6 +48,14 @@ class RagChat extends HTMLElement {
                             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
                         </button>
                     </div>
+                    <div class="input-options">
+                        <label class="mode-toggle">
+                            <input type="checkbox" id="deep-research-toggle" aria-describedby="deep-research-hint">
+                            <span class="mode-switch" aria-hidden="true"></span>
+                            <span>Deep research</span>
+                        </label>
+                        <span id="deep-research-hint" class="mode-hint">Plans sub-questions, compares papers, finds research gaps and checks citations. Takes about a minute.</span>
+                    </div>
                 </form>
             </footer>
         `;
@@ -109,7 +117,7 @@ class RagChat extends HTMLElement {
 
         // Dispatch submit event
         this.dispatchEvent(new CustomEvent("query-submit", {
-            detail: { query },
+            detail: { query, deepResearch: this.querySelector("#deep-research-toggle").checked },
             bubbles: true
         }));
     }
@@ -124,7 +132,87 @@ class RagChat extends HTMLElement {
         this.isBusy = busy;
         this.querySelector("#chat-input").disabled = busy;
         this.querySelector("#send-btn").disabled = busy;
+        this.querySelector("#deep-research-toggle").disabled = busy;
         this.querySelector("#chat-form").setAttribute("aria-busy", String(busy));
+    }
+
+    /** Show the planner's sub-questions inside the loading bubble. */
+    showResearchPlan(id, subQuestions) {
+        const bubble = this.querySelector(`#${id} .message-bubble`);
+        if (!bubble || !subQuestions?.length) return;
+        bubble.querySelector(".research-plan")?.remove();
+        const plan = document.createElement("div");
+        plan.className = "research-plan";
+        const heading = document.createElement("p");
+        heading.textContent = "Research plan";
+        const list = document.createElement("ol");
+        for (const question of subQuestions) {
+            const item = document.createElement("li");
+            item.textContent = question;
+            list.appendChild(item);
+        }
+        plan.append(heading, list);
+        bubble.appendChild(plan);
+        this.scrollToBottom();
+    }
+
+    /** Placeholder shown while the citation checker runs after the report has streamed. */
+    setVerificationPending(wrapper) {
+        if (!wrapper || wrapper.querySelector(".verification-note")) return;
+        const note = document.createElement("div");
+        note.className = "verification-note pending";
+        note.setAttribute("role", "status");
+        note.textContent = "Checking the report's claims against the cited papers...";
+        wrapper.appendChild(note);
+    }
+
+    /**
+     * Show the citation checker's result under a research report.
+     * Claims come from the model, so they are only ever inserted as text.
+     */
+    appendVerification(wrapper, verification) {
+        wrapper.querySelector(".verification-note")?.remove();
+        if (!verification || verification.reason === "no_evidence") return;
+        const note = document.createElement("div");
+        note.setAttribute("role", "status");
+        const title = document.createElement("p");
+        title.className = "verification-title";
+        note.appendChild(title);
+        const issues = [];
+        for (const id of verification.invalid_citations || []) {
+            issues.push(`Cites Source ${id}, which is not one of the retrieved papers.`);
+        }
+        if (verification.cites_sources === false) issues.push("The report does not cite any retrieved paper.");
+        for (const claim of verification.unsupported || []) {
+            issues.push(`Not supported by the cited text: “${claim.claim}”${claim.note ? ` — ${claim.note}` : ""}`);
+        }
+        for (const claim of verification.partly_supported || []) {
+            issues.push(`Only partly supported: “${claim.claim}”${claim.note ? ` — ${claim.note}` : ""}`);
+        }
+        const skipped = { time: "there was not enough time left", budget: "the model-call limit was reached",
+            invalid_output: "the checker was unavailable", error: "the checker was unavailable" };
+
+        if (verification.status === "verified") {
+            note.className = "verification-note verified";
+            title.textContent = `Citation check passed: ${verification.claims_checked} key claim(s) match the cited papers.`;
+        } else if (verification.status === "needs_review") {
+            note.className = "verification-note needs-review";
+            title.textContent = "Citation check: some statements need checking against the papers.";
+        } else {
+            note.className = "verification-note unchecked";
+            title.textContent = `Citation check skipped because ${skipped[verification.reason] || "it could not run"}. Check the sources before relying on this report.`;
+        }
+        if (issues.length) {
+            const list = document.createElement("ul");
+            for (const issue of issues) {
+                const item = document.createElement("li");
+                item.textContent = issue;
+                list.appendChild(item);
+            }
+            note.appendChild(list);
+        }
+        wrapper.appendChild(note);
+        this.scrollToBottom();
     }
 
     /**

@@ -13,6 +13,8 @@ QUERY_TIMEOUT_SECONDS = float(os.getenv("QUERY_TIMEOUT_SECONDS", "40"))
 MCP_SEARCH_TIMEOUT_SECONDS = float(os.getenv("MCP_SEARCH_TIMEOUT_SECONDS", "12"))
 GEMINI_TIMEOUT_SECONDS = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "15"))
 EMBEDDING_TIMEOUT_SECONDS = float(os.getenv("EMBEDDING_TIMEOUT_SECONDS", "8"))
+# Deep research runs several agents in sequence, so it gets its own, longer budget.
+RESEARCH_TIMEOUT_SECONDS = float(os.getenv("RESEARCH_TIMEOUT_SECONDS", "150"))
 
 _deadline = ContextVar("query_deadline", default=None)
 

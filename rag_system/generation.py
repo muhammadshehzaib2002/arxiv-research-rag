@@ -24,13 +24,15 @@ def generate_content(prompt, model_name=None, on_token=None, **kwargs):
     last_error = None
     provided_options = kwargs.pop("request_options", {})
     primary_model = kwargs.pop("primary_model", None)
+    # Long research reports may raise the per-call cap; the request deadline still applies.
+    timeout_cap = float(kwargs.pop("timeout_cap", GEMINI_TIMEOUT_SECONDS))
     for index, name in enumerate(models):
         for attempt in range(2):
             emitted = False
             response = None
             options = dict(provided_options)
-            options["timeout"] = min(float(options.get("timeout", GEMINI_TIMEOUT_SECONDS)),
-                                     remaining_seconds(GEMINI_TIMEOUT_SECONDS))
+            options["timeout"] = min(float(options.get("timeout", timeout_cap)),
+                                     remaining_seconds(timeout_cap))
             try:
                 model = primary_model if index == 0 and primary_model is not None else genai.GenerativeModel(model_name=name)
                 response = model.generate_content(

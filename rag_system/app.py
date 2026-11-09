@@ -3,6 +3,7 @@ import json
 import asyncio
 import time
 from functools import partial
+from contextlib import aclosing
 from contextvars import copy_context
 from threading import Event
 from fastapi import FastAPI, HTTPException
@@ -18,7 +19,9 @@ from rag_system.generation import StreamInterruptedError
 # Import RAG pipeline from query_rag
 from rag_system.query_rag import init_services, query_rag, warm_query_models
 from rag_system.utils import to_jsonable
-from rag_system.query_policy import QUERY_TIMEOUT_SECONDS, quick_reply
+from rag_system.query_policy import QUERY_TIMEOUT_SECONDS, RESEARCH_TIMEOUT_SECONDS, quick_reply
+from rag_system.research.graph import run_research
+from rag_system.research.harness import bounded_int
 app = FastAPI(title="arXiv Research RAG Web UI")
 
 # Same-origin UI needs no CORS. Additional browser origins must be explicit.
@@ -37,6 +40,8 @@ collection = None
 bm25 = None
 bm25_chunks = None
 query_slots = asyncio.Semaphore(4)
+# A research run makes several model calls for up to RESEARCH_TIMEOUT_SECONDS; keep few at once.
+research_slots = asyncio.Semaphore(bounded_int("RESEARCH_MAX_CONCURRENT_RUNS", 2, 1, 8))
 
 
 @app.get("/api/health")
@@ -79,12 +84,11 @@ class ChatMessage(BaseModel):
     content: str = Field(max_length=4000)
 
 
-class QueryRequest(BaseModel):
+class ResearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=4000)
     paper_id: Optional[str] = Field(default=None, max_length=80)
     published_after: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     min_pages: Optional[int] = Field(default=None, ge=1, le=10000)
-    num_results: int = Field(default=3, ge=1, le=10)
     chat_history: Optional[list[ChatMessage]] = Field(default=None, max_length=12)
     enable_mcp_fallback: Optional[bool] = True
 
@@ -97,6 +101,10 @@ class QueryRequest(BaseModel):
 
     def history_dicts(self):
         return [message.model_dump() for message in self.chat_history] if self.chat_history else None
+
+
+class QueryRequest(ResearchRequest):
+    num_results: int = Field(default=3, ge=1, le=10)
 
 @app.get("/api/papers")
 def get_papers():
@@ -190,102 +198,168 @@ async def post_query(req: QueryRequest):
         print(f"[RAG timing] request_total: {(time.monotonic() - request_started) * 1000:.0f} ms", flush=True)
 
 
+def _ndjson(payload):
+    return json.dumps(to_jsonable(payload), ensure_ascii=False) + "\n"
+
+
+async def _ensure_collection(deadline):
+    """Open the research library on first use; returns a client-facing error message or None."""
+    global collection
+    if collection is not None:
+        return None
+    try:
+        collection = await asyncio.wait_for(
+            asyncio.to_thread(init_services), timeout=max(0.1, deadline - time.monotonic())
+        )
+    except asyncio.TimeoutError:
+        return "The research library took too long to start. Please try again."
+    except Exception:
+        return "The research library is unavailable. Please try again shortly."
+    return None
+
+
+async def _relay(slots, deadline, run, failure_message, too_long_message):
+    """Run blocking `run(publish)` in a worker and yield its events as NDJSON lines.
+    `run` returns the final result fields; a closed client stops the worker at its next publish."""
+    if slots.locked():
+        yield _ndjson({"type": "error", "message": "The research service is busy. Please try again shortly."})
+        return
+
+    await slots.acquire()
+    queue = asyncio.Queue()
+    loop = asyncio.get_running_loop()
+    stopped = Event()
+
+    def publish(payload):
+        if stopped.is_set():
+            raise StreamInterruptedError("The client stopped reading the answer.")
+        def enqueue():
+            if not stopped.is_set():
+                queue.put_nowait(payload)
+        loop.call_soon_threadsafe(enqueue)
+
+    def finished(future):
+        slots.release()
+        try:
+            result = future.result()
+            if not stopped.is_set():
+                queue.put_nowait({"type": "result", **result})
+        except Exception:
+            if not stopped.is_set():
+                queue.put_nowait({"type": "error", "message": failure_message})
+
+    future = loop.run_in_executor(None, copy_context().run, partial(run, publish))
+    future.add_done_callback(finished)
+
+    try:
+        while True:
+            try:
+                event = await asyncio.wait_for(queue.get(), timeout=max(0.1, deadline - time.monotonic()))
+            except asyncio.TimeoutError:
+                yield _ndjson({"type": "error", "message": too_long_message})
+                return
+            if time.monotonic() >= deadline:
+                yield _ndjson({"type": "error", "message": too_long_message})
+                return
+            yield _ndjson(event)
+            if event["type"] in ("result", "error"):
+                return
+    finally:
+        stopped.set()
+
+
+def _ndjson_response(events):
+    return StreamingResponse(
+        events, media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 @app.post("/api/query/stream")
 async def stream_query(req: QueryRequest):
     """Stream query stages, source metadata, answer deltas, and the final result."""
     async def events():
-        global collection
-
-        def line(payload):
-            return json.dumps(to_jsonable(payload), ensure_ascii=False) + "\n"
-
         reply = quick_reply(req.query)
         if reply is not None:
-            yield line({"type": "result", "answer": reply, "sources": []})
+            yield _ndjson({"type": "result", "answer": reply, "sources": []})
             return
 
         deadline = time.monotonic() + QUERY_TIMEOUT_SECONDS
-        yield line({"type": "status", "stage": "local_search"})
-        if collection is None:
-            try:
-                collection = await asyncio.wait_for(
-                    asyncio.to_thread(init_services), timeout=max(0.1, deadline - time.monotonic())
-                )
-            except asyncio.TimeoutError:
-                yield line({"type": "error", "message": "The research library took too long to start. Please try again."})
-                return
-            except Exception:
-                yield line({"type": "error", "message": "The research library is unavailable. Please try again shortly."})
-                return
-
-        if query_slots.locked():
-            yield line({"type": "error", "message": "The research service is busy. Please try again shortly."})
+        yield _ndjson({"type": "status", "stage": "local_search"})
+        problem = await _ensure_collection(deadline)
+        if problem:
+            yield _ndjson({"type": "error", "message": problem})
             return
 
-        await query_slots.acquire()
-        queue = asyncio.Queue()
-        loop = asyncio.get_running_loop()
-        stopped = Event()
+        def run(publish):
+            answer, sources = query_rag(
+                collection, req.query,
+                num_results=req.num_results,
+                paper_id=req.paper_id,
+                published_after=req.published_after,
+                min_pages=req.min_pages,
+                bm25=bm25,
+                bm25_chunks=bm25_chunks,
+                chat_history=req.history_dicts(),
+                enable_mcp_fallback=req.enable_mcp_fallback if req.enable_mcp_fallback is not None else True,
+                deadline=deadline,
+                progress=lambda stage: publish({"type": "status", "stage": stage}),
+                on_token=lambda text: publish({"type": "delta", "text": text}),
+                on_sources=lambda sources: publish({"type": "sources", "sources": sources}),
+            )
+            return {"answer": answer, "sources": sources}
 
-        def publish(payload):
-            if stopped.is_set():
-                raise StreamInterruptedError("The client stopped reading the answer.")
-            def enqueue():
-                if not stopped.is_set():
-                    queue.put_nowait(payload)
-            loop.call_soon_threadsafe(enqueue)
+        async with aclosing(_relay(
+            query_slots, deadline, run,
+            "We couldn't finish that search. Please try again.",
+            "This search is taking too long. Please try a more specific question.",
+        )) as stream:
+            async for line in stream:
+                yield line
 
-        def progress(stage):
-            publish({"type": "status", "stage": stage})
+    return _ndjson_response(events())
 
-        def finished(future):
-            query_slots.release()
-            try:
-                answer, sources = future.result()
-                if not stopped.is_set():
-                    queue.put_nowait({"type": "result", "answer": answer, "sources": sources})
-            except Exception:
-                if not stopped.is_set():
-                    queue.put_nowait({"type": "error", "message": "We couldn't finish that search. Please try again."})
 
-        work = partial(
-            query_rag, collection, req.query,
-            num_results=req.num_results,
-            paper_id=req.paper_id,
-            published_after=req.published_after,
-            min_pages=req.min_pages,
-            bm25=bm25,
-            bm25_chunks=bm25_chunks,
-            chat_history=req.history_dicts(),
-            enable_mcp_fallback=req.enable_mcp_fallback if req.enable_mcp_fallback is not None else True,
-            deadline=deadline,
-            progress=progress,
-            on_token=lambda text: publish({"type": "delta", "text": text}),
-            on_sources=lambda sources: publish({"type": "sources", "sources": sources}),
-        )
-        future = loop.run_in_executor(None, copy_context().run, work)
-        future.add_done_callback(finished)
+@app.post("/api/research/stream")
+async def stream_research(req: ResearchRequest):
+    """Stream a multi-agent research run: plan, agent steps, sources, report deltas, final result."""
+    async def events():
+        reply = quick_reply(req.query)
+        if reply is not None:
+            yield _ndjson({"type": "result", "answer": reply, "sources": []})
+            return
 
-        try:
-            while True:
-                try:
-                    event = await asyncio.wait_for(queue.get(), timeout=max(0.1, deadline - time.monotonic()))
-                except asyncio.TimeoutError:
-                    yield line({"type": "error", "message": "This search is taking too long. Please try a more specific question."})
-                    return
-                if time.monotonic() >= deadline:
-                    yield line({"type": "error", "message": "This search is taking too long. Please try a more specific question."})
-                    return
-                yield line(event)
-                if event["type"] in ("result", "error"):
-                    return
-        finally:
-            stopped.set()
+        deadline = time.monotonic() + RESEARCH_TIMEOUT_SECONDS
+        yield _ndjson({"type": "status", "stage": "planning"})
+        problem = await _ensure_collection(deadline)
+        if problem:
+            yield _ndjson({"type": "error", "message": problem})
+            return
 
-    return StreamingResponse(
-        events(), media_type="application/x-ndjson",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+        def run(publish):
+            return run_research(
+                collection, req.query,
+                chat_history=req.history_dicts(),
+                paper_id=req.paper_id,
+                published_after=req.published_after,
+                min_pages=req.min_pages,
+                enable_mcp_fallback=req.enable_mcp_fallback if req.enable_mcp_fallback is not None else True,
+                bm25=bm25,
+                bm25_chunks=bm25_chunks,
+                deadline=deadline,
+                emit=publish,
+                on_token=lambda text: publish({"type": "delta", "text": text}),
+            )
+
+        async with aclosing(_relay(
+            research_slots, deadline, run,
+            "We couldn't finish this research report. Please try again.",
+            "This research report is taking too long. Please try a narrower question.",
+        )) as stream:
+            async for line in stream:
+                yield line
+
+    return _ndjson_response(events())
 
 @app.get("/api/eval/latest")
 def get_eval_latest():

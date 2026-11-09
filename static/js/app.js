@@ -1,9 +1,9 @@
-import { fetchPapers, fetchStats, queryRAG } from "./services/api.js?v=20261025-stream";
+import { fetchPapers, fetchStats, queryRAG, researchRAG } from "./services/api.js?v=20261109-research";
 import { showToast } from "./utils/helpers.js?v=20261025-stream";
 
 // Import Web Components to register them
 import "./components/RagSidebar.js?v=20261025-menu";
-import "./components/RagChat.js?v=20261025-stream";
+import "./components/RagChat.js?v=20261109-research";
 import "./components/RagSources.js?v=20261025-stream";
 import "./components/RagEvaluation.js?v=20261025-stream";
 
@@ -91,6 +91,7 @@ document.addEventListener("DOMContentLoaded", () => {
     chat.addEventListener("query-submit", async (e) => {
         if (queryInFlight) return;
         const queryText = e.detail.query;
+        const deepResearch = Boolean(e.detail.deepResearch);
         const activeFilters = sidebar.getFilters();
         queryInFlight = true;
         chat.setBusy(true);
@@ -98,7 +99,8 @@ document.addEventListener("DOMContentLoaded", () => {
         // 1. Append User Bubble & AI Loading Bubble
         chat.appendMessage(queryText, "user");
         const loadingId = chat.appendLoadingBubble();
-        let currentStage = "local_search";
+        let currentStage = deepResearch ? "planning" : "local_search";
+        if (deepResearch) chat.updateLoadingStatus(loadingId, "Planning the research: breaking your question into focused searches...");
         const slowSearchTimer = setTimeout(() => {
             if (currentStage === "local_search") {
                 chat.updateLoadingStatus(loadingId, "Still checking saved research papers. This is taking a little longer than usual...");
@@ -109,8 +111,16 @@ document.addEventListener("DOMContentLoaded", () => {
             local_search: "Checking saved research papers...",
             live_search: "Checking live research websites for relevant papers. This can take a little longer...",
             writing_local_answer: "Found relevant saved papers. Putting together an answer with sources...",
-            writing_live_answer: "Found papers online. Putting together an answer with sources..."
+            writing_live_answer: "Found papers online. Putting together an answer with sources...",
+            planning: "Planning the research: breaking your question into focused searches...",
+            searching: "Searching saved papers for each part of the question...",
+            analyzing: "Reading the papers and pulling out methods, results and limitations...",
+            comparing: "Comparing the papers' methods and results...",
+            finding_gaps: "Looking for questions the papers leave unanswered...",
+            writing_report: "Writing the research report with citations..."
         };
+        let plannedQuestions = 0;
+        let searchedQuestions = 0;
 
         let answerText = "";
         let answerSources = [];
@@ -123,7 +133,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
         try {
             // 2. Fetch Query Answer from RAG system
-            const response = await queryRAG({
+            const ask = deepResearch ? researchRAG : queryRAG;
+            const response = await ask({
                 query: queryText,
                 paper_id: activeFilters.paperId,
                 published_after: activeFilters.publishedAfter,
@@ -131,7 +142,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 chat_history: chatHistory.map(message => ({ ...message }))
             }, (stage) => {
                 currentStage = stage;
-                if (progressMessages[stage]) chat.updateLoadingStatus(loadingId, progressMessages[stage]);
+                if (stage === "verifying") chat.setVerificationPending(answerBubble);
+                else if (progressMessages[stage]) chat.updateLoadingStatus(loadingId, progressMessages[stage]);
             }, (event) => {
                 if (event.type === "sources") {
                     answerSources = event.sources || [];
@@ -148,6 +160,15 @@ document.addEventListener("DOMContentLoaded", () => {
                         paintTimer = setTimeout(paintAnswer, 50);
                     }
                 }
+            }, (event) => {
+                // Deep research only: show the plan, then count finished searches.
+                if (event.type === "plan") {
+                    plannedQuestions = event.sub_questions.length;
+                    chat.showResearchPlan(loadingId, event.sub_questions);
+                } else if (event.agent === "retriever" && event.status !== "running" && plannedQuestions) {
+                    searchedQuestions += 1;
+                    chat.updateLoadingStatus(loadingId, `Searched ${searchedQuestions} of ${plannedQuestions} parts of the question...`);
+                }
             });
 
             // 3. Remove Loading Bubble
@@ -159,8 +180,9 @@ document.addEventListener("DOMContentLoaded", () => {
                 chat.updateStreamingMessage(answerBubble, response.answer, response.sources || [], true);
             } else {
                 // Cache hits, greetings, and refusals arrive as a single result.
-                chat.appendMessage(response.answer, "ai", response.sources || []);
+                answerBubble = chat.appendMessage(response.answer, "ai", response.sources || []);
             }
+            if (response.verification) chat.appendVerification(answerBubble, response.verification);
             // Keep three completed turns in memory. Bound each message so history
             // stays within the API's message and request-body limits.
             chatHistory.push(
