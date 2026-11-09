@@ -92,7 +92,7 @@ Run these commands from the project root.
 ### 3. Model Context Protocol (MCP) Integration
 This repository includes a native **Model Context Protocol (MCP)** implementation:
 * **Academic MCP Server (`rag_system/academic_mcp_server.py`)**: Run with `python -m rag_system.academic_mcp_server` from the project root. It exposes tools (`search_arxiv`, `search_semantic_scholar`, `fetch_paper_by_id`, `search_local_rag`, `ingest_live_paper_to_rag`) over stdio for external AI IDEs (Antigravity, Claude Desktop, Cursor).
-* **Live Paper MCP Fallback (`rag_system/mcp_client.py`)**: Automatically connects to the MCP server for eligible research queries when local retrieval falls below its relevance cutoff or returns no matching candidates, fetching live papers and generating grounded answers. Live papers are shown as unscored.
+* **Live Paper MCP Fallback (`rag_system/mcp_client.py`)**: Automatically connects to the MCP server for eligible research queries when local retrieval falls below its relevance cutoff or returns no matching candidates, fetching live papers and generating grounded answers. Each live paper's title and abstract must pass the reranker's relevance cutoff before it is used or auto-ingested, so off-topic search results never reach answers or the library (no active reranker means no live papers are used). Live papers are shown as unscored.
 
 Start the web app from the project root with `python -m rag_system.app`.
 
@@ -193,6 +193,7 @@ Deploying: this adds the `langgraph` dependency, so rebuild the image (`docker c
 
 ## Change Log & Execution History
 
+- [2026-11-09] Chat's live MCP fallback now reranks live abstracts and drops off-topic papers before answering or auto-ingesting them, sharing one relevance check with deep research; previously every live result was used and saved, letting unrelated papers accumulate in the library.
 - [2026-11-09] Improved deep research retrieval after live testing: planner queries must be short and self-contained, each search spreads its passages across different papers, and live MCP results are reranked so off-topic papers are neither used nor auto-ingested.
 - [2026-11-09] Fixed the PDF chunker stopping after the first paper of every batch (it printed a word count from a variable removed in the page-provenance change); added a regression test that chunks several papers.
 - [2026-11-09] Added multi-agent deep research: LangGraph planner, parallel retrievers with live fallback, analyst, comparator, gap finder, streamed report writer and citation checker, with a harness for validated outputs, call budgets, context limits, deadlines and per-agent tracing; new `/api/research/stream` endpoint with its own rate limit, a Deep research chat switch, and the retrieval steps of `query_rag` moved into a reusable `retrieve_sources` with unchanged chat behaviour.

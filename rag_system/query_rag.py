@@ -564,6 +564,28 @@ Standalone Search Query:"""
         
     return query_text
 
+LIVE_CANDIDATES = 5
+
+
+def relevant_live_papers(query_text, papers, limit):
+    """Live papers whose title + abstract clear the reranker's relevance cutoff, best first.
+    No active reranker means none qualify, so unscored papers are never used or auto-ingested."""
+    if not papers:
+        return []
+    reranker = get_reranker()
+    if not reranker.is_active:
+        print("   ⚠️ Live papers skipped: no reranker is active to check their relevance.")
+        return []
+    with timed_stage("live_rerank"):
+        scored = reranker.rerank(query_text, [
+            {"id": i, "text": f"{p.get('title', '')}. {p.get('summary', '')}", "metadata": {}}
+            for i, p in enumerate(papers)])
+    kept = [papers[s["id"]] for s in scored
+            if (s.get("relevance_score") or 0.0) >= get_relevance_threshold(s.get("reranker_provider"))]
+    print(f"   Live relevance check kept {len(kept)} of {len(papers)} paper(s).")
+    return kept[:limit]
+
+
 def fallback_to_live_mcp(query_text, original_user_query, num_results, chat_history, start_time, reason="Insufficient Evidence", progress=None, on_token=None, on_sources=None):
     """
     Connects to the Academic MCP Server to retrieve live research papers from arXiv / Semantic Scholar
@@ -579,12 +601,14 @@ def fallback_to_live_mcp(query_text, original_user_query, num_results, chat_hist
         client = get_mcp_client()
         with timed_stage("live_search"):
             live_papers = client.fetch_live_papers(
-                query_text, max_results=num_results,
+                query_text, max_results=max(num_results, LIVE_CANDIDATES),
                 timeout=remaining_seconds(MCP_SEARCH_TIMEOUT_SECONDS),
             )
-        
+        # Off-topic live results are dropped here, so they are neither answered from nor saved.
+        live_papers = relevant_live_papers(query_text, live_papers, num_results)
+
         if not live_papers:
-            print("   ⚠️ MCP Server found no live papers for this query.")
+            print("   ⚠️ MCP Server found no relevant live papers for this query.")
             return None, None
             
         print(f"   ✅ MCP Server retrieved {len(live_papers)} live research paper(s). Generating grounded answer...")

@@ -46,16 +46,7 @@ def search_live(question, max_results=LOCAL_RESULTS_PER_QUESTION):
     with timed_stage("research_live_search"):
         papers = client.fetch_live_papers(question, max_results=LIVE_CANDIDATES_PER_QUESTION,
                                           timeout=remaining_seconds(MCP_SEARCH_TIMEOUT_SECONDS))
-    if not papers:
-        return []
-    reranker = query_rag.get_reranker()
-    if not reranker.is_active:
-        return []  # Fail closed, as the chat pipeline does without a reranker.
-    with timed_stage("research_live_rerank"):
-        scored = reranker.rerank(question, [
-            {"id": i, "text": f"{p.get('title', '')}. {p.get('summary', '')}", "metadata": {}}
-            for i, p in enumerate(papers)])
-    papers = [papers[s["id"]] for s in scored if _relevant(s)][:max_results]
+    papers = query_rag.relevant_live_papers(question, papers, max_results)
     if not papers:
         return []
     _, sources = client.format_live_context(papers)

@@ -230,6 +230,7 @@ class RetrievalToolTests(unittest.TestCase):
             return sorted(ranked, key=lambda p: p["relevance_score"], reverse=True)
         with patch.object(mcp_client, "get_mcp_client", return_value=client), \
                 patch.object(mcp_client, "trigger_background_ingest") as ingest, \
+                patch.object(query_rag, "get_relevance_threshold", return_value=0.7), \
                 patch.object(query_rag, "get_reranker", return_value=SimpleNamespace(is_active=active, rerank=rerank)):
             found = tools.search_live("rag evaluation")
         return found, [c.args[0] for c in ingest.call_args_list]
