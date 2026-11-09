@@ -153,7 +153,20 @@ class ResearchRunTests(unittest.TestCase):
         result, _, _ = self.run_research(llm)
         analyst = next(r for r in result["trace"] if r["agent"] == "analyst")
         self.assertEqual((analyst["papers"], analyst["dropped_without_evidence"]), (1, 1))
-        self.assertNotIn("comparison", llm.calls)
+
+    def test_analyst_comparator_and_gap_finder_run_at_the_same_time(self):
+        llm, together = default_llm(), threading.Barrier(3, timeout=5)
+        markers = ("You are the analysis agent", "You are the comparison agent", "You are the research-gap agent")
+
+        def generate(prompt, **kwargs):
+            if any(marker in prompt for marker in markers):
+                together.wait()  # Fails unless all three agents are waiting at once.
+            return llm(prompt, **kwargs)
+
+        result, _, _ = self.run_research(generate)
+        done = {r["agent"]: r["status"] for r in result["trace"]}
+        self.assertEqual([done[a] for a in ("analyst", "comparator", "gap_finder")], ["done"] * 3)
+        self.assertEqual(result["verification"]["status"], "verified")
 
     def test_unsupported_claims_and_bad_citations_need_review(self):
         llm = default_llm(
@@ -186,7 +199,8 @@ class ResearchRunTests(unittest.TestCase):
             result, _, _ = self.run_research(llm)
         self.assertEqual(result["answer"], REPORT)
         self.assertEqual(result["model_calls"], 4)
-        statuses = {r["agent"]: r for r in result["trace"] if r["agent"] in ("comparator", "gap_finder")}
+        # The three parallel agents race for the last two calls; whichever loses degrades.
+        statuses = {r["agent"]: r for r in result["trace"] if r["agent"] in ("analyst", "comparator", "gap_finder")}
         degraded = [r for r in statuses.values() if r["status"] == "degraded"]
         self.assertEqual(len(degraded), 1)
         self.assertEqual(degraded[0]["error"], "BudgetExceeded")

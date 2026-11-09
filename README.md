@@ -161,8 +161,9 @@ Existing embeddings cannot recover page positions that were discarded. To migrat
 Turn on **Deep research** under the chat box (or call `POST /api/research/stream`) for questions that need more than one search, such as "Find papers on RAG evaluation, compare their methods, and identify research gaps". Instead of one retrieval and one answer, a team of agents works through the question and writes a cited report:
 
 ```
-plan ─► retrieve × N (same time) ─► collect ─► analyze ─► compare  ┐
-                                       │                 find_gaps ┴─► write ─► verify
+                                          ┌─► analyze   ─┐
+plan ─► retrieve × N (same time) ─► collect ─┼─► compare   ─┼─► write ─► verify
+                                       │  └─► find_gaps ─┘
                                        └─ no evidence ─► refusal (nothing generated)
 ```
 
@@ -171,8 +172,7 @@ plan ─► retrieve × N (same time) ─► collect ─► analyze ─► compa
 | Planner | Splits the request into up to `RESEARCH_MAX_SUBQUESTIONS` short, self-contained search queries (at most 20 words each, since long keyword lists score below the relevance cutoff); uses conversation history for follow-ups. |
 | Retriever (one per sub-question, run at the same time) | Runs the existing hybrid search + reranker, keeps passages above the relevance cutoff and spreads them across different papers. When nothing qualifies and live research is allowed, it searches arXiv/Semantic Scholar over MCP; live abstracts must also pass the reranker's cutoff, and only those are auto-ingested. |
 | Collector | Merges evidence so every sub-question is represented, removes duplicates, and numbers sources 1..N. |
-| Analyst | Extracts each paper's problem, method, evaluation, findings and limitations. |
-| Comparator / Gap finder (run at the same time) | Compares the papers and lists open problems, each tied to the sources that show it. |
+| Analyst, Comparator, Gap finder (all three at the same time) | Each reads the numbered evidence directly: the analyst extracts each paper's problem, method, evaluation, findings and limitations; the comparator compares the papers; the gap finder lists open problems. Every item must cite the sources that show it. Running them together instead of one after another cut time-to-first-text by about 30% in testing. |
 | Writer | Streams a Markdown report (Summary, Papers and methods, Comparison, Research gaps, Future directions) citing `[Source n]`. |
 | Citation checker | Flags citations to sources that don't exist, reports with no citations, and claims the cited text does not support. |
 
@@ -195,6 +195,7 @@ Deploying: this adds the `langgraph` dependency, so rebuild the image (`docker c
 
 ## Change Log & Execution History
 
+- [2026-11-09] Made deep research about 30% faster to first text (122 s to 86 s in a live test) by running the analyst, comparator and gap finder at the same time on the evidence instead of waiting for the analysis, and by capping how much each writes.
 - [2026-11-09] Added `scripts.find_offtopic_papers`, a read-only report that scores every library paper against the library's topics with the local reranker and lists papers matching none, so junk saved by the old unfiltered live fallback can be reviewed before removal.
 - [2026-11-09] Chat's live MCP fallback now reranks live abstracts and drops off-topic papers before answering or auto-ingesting them, sharing one relevance check with deep research; previously every live result was used and saved, letting unrelated papers accumulate in the library.
 - [2026-11-09] Improved deep research retrieval after live testing: planner queries must be short and self-contained, each search spreads its passages across different papers, and live MCP results are reranked so off-topic papers are neither used nor auto-ingested.

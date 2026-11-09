@@ -195,7 +195,12 @@ def collect(state: ResearchState, config: RunnableConfig):
 
 
 def route_evidence(state: ResearchState):
-    return "analyze" if state.get("sources") else "no_evidence"
+    """With evidence, the analyst, comparator and gap finder all read it at the same time."""
+    return ["analyze", "compare", "find_gaps"] if state.get("sources") else "no_evidence"
+
+
+def _evidence(state):
+    return fit_blocks([evidence_block(s) for s in state["sources"]])
 
 
 def no_evidence(state: ResearchState, config: RunnableConfig):
@@ -214,7 +219,7 @@ def no_evidence(state: ResearchState, config: RunnableConfig):
 
 def analyze(state: ResearchState, config: RunnableConfig):
     ctx = _ctx(config)
-    ctx.status("analyzing")
+    ctx.status("analyzing")  # One status for all three parallel agents.
     sources = state["sources"]
     with ctx.tracer.step("analyst") as record:
         papers = []
@@ -223,9 +228,10 @@ def analyze(state: ResearchState, config: RunnableConfig):
                 "You are the analysis agent. Describe each distinct paper in the numbered evidence below.\n"
                 "Rules:\n- Use only the evidence text. If a field is not stated, write \"Not stated in the retrieved text\".\n"
                 "- source_ids lists the [Source n] numbers your analysis of that paper is based on.\n"
+                "- Be brief: one sentence per field, at most 3 findings and 2 limitations per paper.\n"
                 f"- {UNTRUSTED}\n\nResearch request: {state['standalone']}\n"
                 f"Sub-questions:\n{_numbered(state['sub_questions'])}\n\n"
-                f"Evidence:\n{fit_blocks([evidence_block(s) for s in sources])}"
+                f"Evidence:\n{_evidence(state)}"
             ), AnalysisResult, ctx.budget, reserve=WRITER_RESERVE)
             papers, dropped = _clean_cited(result.papers, len(sources))
             record.update(papers=len(papers), dropped_without_evidence=dropped)
@@ -236,19 +242,18 @@ def analyze(state: ResearchState, config: RunnableConfig):
 
 def compare(state: ResearchState, config: RunnableConfig):
     ctx = _ctx(config)
-    papers = state.get("analysis") or []
     with ctx.tracer.step("comparator") as record:
-        if len(papers) < 2:
-            record.update(status="skipped", note="Fewer than two analysed papers to compare.")
+        if len({s.get("paper_id") for s in state["sources"]}) < 2:
+            record.update(status="skipped", note="Fewer than two papers to compare.")
             return {"comparison": []}
-        ctx.status("comparing")
         points = []
         try:
             result = structured_call("comparator", (
-                "You are the comparison agent. Compare the analysed papers along the dimensions that matter for "
-                "the request (for example method, datasets, metrics, reported results, cost). Compare only what the "
-                "analyses state; every point must cite the source_ids it relies on. At most 6 points.\n"
-                f"{UNTRUSTED}\n\nResearch request: {state['standalone']}\n\nAnalyses:\n{_notes(papers)}"
+                "You are the comparison agent. Compare the papers in the numbered evidence along the dimensions "
+                "that matter for the request (for example method, datasets, metrics, reported results, cost). "
+                "Compare only what the evidence states; every point must cite the source_ids it relies on. "
+                "At most 5 points, one or two sentences each.\n"
+                f"{UNTRUSTED}\n\nResearch request: {state['standalone']}\n\nEvidence:\n{_evidence(state)}"
             ), ComparisonResult, ctx.budget, reserve=WRITER_RESERVE)
             points, dropped = _clean_cited(result.points, len(state["sources"]))
             record.update(points=len(points), dropped_without_evidence=dropped)
@@ -259,12 +264,7 @@ def compare(state: ResearchState, config: RunnableConfig):
 
 def find_gaps(state: ResearchState, config: RunnableConfig):
     ctx = _ctx(config)
-    papers = state.get("analysis") or []
     with ctx.tracer.step("gap_finder") as record:
-        if not papers:
-            record.update(status="skipped", note="No analysed papers to look for gaps in.")
-            return {"gaps": []}
-        ctx.status("finding_gaps")
         gaps = []
         try:
             result = structured_call("gap_finder", (
@@ -272,8 +272,8 @@ def find_gaps(state: ResearchState, config: RunnableConfig):
                 "they report, evaluations they did not run, conflicting results, settings nobody tested. Each gap "
                 "must cite the source_ids whose content reveals it, and say what in that evidence shows the gap. "
                 "Do not invent gaps the evidence cannot support. Suggest one concrete future direction per gap. "
-                f"At most 5 gaps.\n{UNTRUSTED}\n\nResearch request: {state['standalone']}\n\n"
-                f"Analyses:\n{_notes(papers)}"
+                f"At most 4 gaps, one or two sentences per field.\n{UNTRUSTED}\n\n"
+                f"Research request: {state['standalone']}\n\nEvidence:\n{_evidence(state)}"
             ), GapResult, ctx.budget, reserve=WRITER_RESERVE)
             gaps, dropped = _clean_cited(result.gaps, len(state["sources"]))
             record.update(gaps=len(gaps), dropped_without_evidence=dropped)
@@ -287,7 +287,6 @@ def find_gaps(state: ResearchState, config: RunnableConfig):
 def write(state: ResearchState, config: RunnableConfig):
     ctx = _ctx(config)
     ctx.status("writing_report")
-    sources = state["sources"]
     coverage = [f"{c['sub_question']} — {c['sources']} source(s)" if c["sources"]
                 else f"{c['sub_question']} — no evidence found" for c in state.get("coverage", [])]
     with ctx.tracer.step("writer") as record:
@@ -305,7 +304,7 @@ def write(state: ResearchState, config: RunnableConfig):
             f"Analysis notes:\n{_notes(state.get('analysis'))}\n\n"
             f"Comparison notes:\n{_notes(state.get('comparison'))}\n\n"
             f"Research gap notes:\n{_notes(state.get('gaps'))}\n\n"
-            f"Evidence:\n{fit_blocks([evidence_block(s) for s in sources])}\n\nReport:"
+            f"Evidence:\n{_evidence(state)}\n\nReport:"
         ), ctx.budget, on_token=ctx.on_token)
         record["characters"] = len(report)
     return {"report": report}

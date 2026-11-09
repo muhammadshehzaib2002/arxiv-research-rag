@@ -13,8 +13,8 @@ _graph_lock = threading.Lock()
 
 
 def build_graph():
-    """plan → retrieve (one per sub-question, at the same time) → collect → analyze →
-    compare + find_gaps (at the same time) → write → verify. No evidence ends early."""
+    """plan → retrieve (one per sub-question, at the same time) → collect →
+    analyze + compare + find_gaps (at the same time) → write → verify. No evidence ends early."""
     graph = StateGraph(agents.ResearchState)
     graph.add_node("plan", agents.plan)
     graph.add_node("retrieve", agents.retrieve)
@@ -29,10 +29,9 @@ def build_graph():
     graph.add_edge(START, "plan")
     graph.add_conditional_edges("plan", agents.dispatch_retrieval, ["retrieve"])
     graph.add_edge("retrieve", "collect")
-    graph.add_conditional_edges("collect", agents.route_evidence, ["analyze", "no_evidence"])
-    graph.add_edge("analyze", "compare")
-    graph.add_edge("analyze", "find_gaps")
-    graph.add_edge(["compare", "find_gaps"], "write")
+    graph.add_conditional_edges("collect", agents.route_evidence,
+                                ["analyze", "compare", "find_gaps", "no_evidence"])
+    graph.add_edge(["analyze", "compare", "find_gaps"], "write")
     graph.add_edge("write", "verify")
     graph.add_edge("verify", END)
     graph.add_edge("no_evidence", END)

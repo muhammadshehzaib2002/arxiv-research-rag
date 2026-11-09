@@ -114,9 +114,7 @@ document.addEventListener("DOMContentLoaded", () => {
             writing_live_answer: "Found papers online. Putting together an answer with sources...",
             planning: "Planning the research: breaking your question into focused searches...",
             searching: "Searching saved papers for each part of the question...",
-            analyzing: "Reading the papers and pulling out methods, results and limitations...",
-            comparing: "Comparing the papers' methods and results...",
-            finding_gaps: "Looking for questions the papers leave unanswered...",
+            analyzing: "Reading the papers: pulling out methods, comparing them and looking for open questions...",
             writing_report: "Writing the research report with citations..."
         };
         let plannedQuestions = 0;
