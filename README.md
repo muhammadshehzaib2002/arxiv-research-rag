@@ -92,7 +92,7 @@ Run these commands from the project root.
 ### 3. Model Context Protocol (MCP) Integration
 This repository includes a native **Model Context Protocol (MCP)** implementation:
 * **Academic MCP Server (`rag_system/academic_mcp_server.py`)**: Run with `python -m rag_system.academic_mcp_server` from the project root. It exposes tools (`search_arxiv`, `search_semantic_scholar`, `fetch_paper_by_id`, `search_local_rag`, `ingest_live_paper_to_rag`) over stdio for external AI IDEs (Antigravity, Claude Desktop, Cursor).
-* **Live Paper MCP Fallback (`rag_system/mcp_client.py`)**: Automatically connects to the MCP server for eligible research queries when local retrieval falls below its relevance cutoff or returns no matching candidates, fetching live papers and generating grounded answers. Each live paper's title and abstract must pass the reranker's relevance cutoff before it is used or auto-ingested, so off-topic search results never reach answers or the library (no active reranker means no live papers are used). Live papers are shown as unscored.
+* **Live Paper MCP Fallback (`rag_system/mcp_client.py`)**: Automatically connects to the MCP server for eligible research queries when local retrieval falls below its relevance cutoff or returns no matching candidates, fetching live papers and generating grounded answers. Plain questions are sent to arXiv as their topic words, all required (`all:graph AND all:weather ...`), with a looser keyword search to top up; queries already in arXiv syntax (`ti:`, `au:`, `AND`, quotes) are sent unchanged, and only as many results as needed are downloaded. Each live paper's title and abstract must pass the reranker's relevance cutoff before it is used or auto-ingested, so off-topic search results never reach answers or the library (no active reranker means no live papers are used). Live papers are shown as unscored.
 
 Start the web app from the project root with `python -m rag_system.app`.
 
@@ -195,6 +195,7 @@ Deploying: this adds the `langgraph` dependency, so rebuild the image (`docker c
 
 ## Change Log & Execution History
 
+- [2026-11-09] Live arXiv search now sends a question's topic words (all required, then a looser keyword retry) instead of the whole sentence, and downloads only the results it needs. In live tests relevant papers rose from 0/5 to 5/5 for a weather-forecasting question and searches took 2-3 s instead of 8-9 s, so chat answers questions it previously refused.
 - [2026-11-09] Made deep research about 30% faster to first text (122 s to 86 s in a live test) by running the analyst, comparator and gap finder at the same time on the evidence instead of waiting for the analysis, and by capping how much each writes.
 - [2026-11-09] Added `scripts.find_offtopic_papers`, a read-only report that scores every library paper against the library's topics with the local reranker and lists papers matching none, so junk saved by the old unfiltered live fallback can be reviewed before removal.
 - [2026-11-09] Chat's live MCP fallback now reranks live abstracts and drops off-topic papers before answering or auto-ingesting them, sharing one relevance check with deep research; previously every live result was used and saved, letting unrelated papers accumulate in the library.
