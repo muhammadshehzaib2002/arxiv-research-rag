@@ -8,16 +8,21 @@ def _clean(text, limit):
     return " ".join(str(text).split())[:limit]
 
 
+MAX_QUERY_WORDS = 20
+
+
 class ResearchPlan(BaseModel):
-    """Planner output: focused sub-questions that together answer the request."""
+    """Planner output: short search queries; long keyword lists score below the relevance cutoff."""
     sub_questions: List[str] = Field(min_length=1)
 
     @field_validator("sub_questions")
     @classmethod
-    def distinct_nonblank(cls, values):
+    def distinct_short_nonblank(cls, values):
         cleaned = list(dict.fromkeys(_clean(v, 300) for v in values if str(v).strip()))
         if not cleaned:
             raise ValueError("At least one non-blank sub-question is required.")
+        if any(len(v.split()) > MAX_QUERY_WORDS for v in cleaned):
+            raise ValueError(f"Each search query must be at most {MAX_QUERY_WORDS} words.")
         return cleaned
 
 

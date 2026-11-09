@@ -115,9 +115,13 @@ def plan(state: ResearchState, config: RunnableConfig):
         try:
             result = structured_call("planner", (
                 "You are the planning agent of an academic research assistant that answers only from arXiv papers.\n"
-                f"Break the research request into at most {MAX_SUB_QUESTIONS} focused search questions.\n"
-                "Each question must be answerable by retrieving passages from papers (methods, results, datasets, "
-                "limitations), and together they must cover every part of the request. Do not answer the request.\n"
+                f"Break the research request into at most {MAX_SUB_QUESTIONS} focused search queries.\n"
+                "Each query is sent on its own to a paper search engine, so it must name its topic and stand alone: "
+                "never write \"these papers\" or refer to another query. Later agents compare the papers and find "
+                "research gaps from what you retrieve, so do not write queries that ask for comparisons or gaps; "
+                "instead search for the evidence they need (methods, datasets, metrics, results, limitations, open "
+                "problems). Write each one like a short search-engine query of 4 to 12 words, not a list of "
+                "keywords. Together the queries must cover every part of the request. Do not answer the request.\n"
                 f"{UNTRUSTED}\n\nResearch request: \"{standalone}\""
             ), ResearchPlan, ctx.budget, reserve=WRITER_RESERVE)
             sub_questions = result.sub_questions[:MAX_SUB_QUESTIONS]

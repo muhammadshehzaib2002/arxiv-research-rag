@@ -204,6 +204,46 @@ class ResearchRunTests(unittest.TestCase):
         self.assertEqual(result["model_calls"], 7)
 
 
+class RetrievalToolTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(tools, "get_relevance_threshold", return_value=0.7))
+
+    def test_local_search_spreads_passages_across_papers(self):
+        ranked = [source("A", "a1", 0.99), source("A", "a2", 0.98), source("A", "a3", 0.97),
+                  source("B", "b1", 0.9), source("C", "c1", 0.5)]
+        ctx = SimpleNamespace(collection=None, bm25=None, bm25_chunks=None, filters={})
+        with patch.object(query_rag, "retrieve_sources",
+                          return_value=query_rag.RetrievalResult("ok", ranked, [], None)) as retrieve:
+            kept, status = tools.search_local(ctx, "rag evaluation")
+        self.assertEqual(retrieve.call_args.kwargs["num_results"], tools.LOCAL_CANDIDATES_PER_QUESTION)
+        # Best of A, best of B, then A's next passage; C is below the relevance floor.
+        self.assertEqual([s["text"] for s in kept], ["a1", "b1", "a2"])
+        self.assertEqual(status, "ok")
+
+    def live_search(self, scores, active=True):
+        from rag_system import mcp_client
+        papers = [{"paper_id": f"2501.0000{i}", "title": f"Live {i}", "summary": "s"} for i in range(len(scores))]
+        client = SimpleNamespace(fetch_live_papers=lambda *a, **k: papers,
+                                 format_live_context=mcp_client.AcademicMCPClient().format_live_context)
+        def rerank(question, passages):
+            ranked = [dict(p, relevance_score=scores[p["id"]], reranker_provider="flashrank") for p in passages]
+            return sorted(ranked, key=lambda p: p["relevance_score"], reverse=True)
+        with patch.object(mcp_client, "get_mcp_client", return_value=client), \
+                patch.object(mcp_client, "trigger_background_ingest") as ingest, \
+                patch.object(query_rag, "get_reranker", return_value=SimpleNamespace(is_active=active, rerank=rerank)):
+            found = tools.search_live("rag evaluation")
+        return found, [c.args[0] for c in ingest.call_args_list]
+
+    def test_live_search_drops_and_never_ingests_off_topic_papers(self):
+        found, ingested = self.live_search([0.2, 0.95, 0.8, 0.1])
+        self.assertEqual([s["paper_id"] for s in found], ["2501.00001", "2501.00002"])
+        self.assertEqual(ingested, ["2501.00001", "2501.00002"])
+        self.assertTrue(all(s["is_live_mcp"] and s["relevance_score"] is None for s in found))
+
+    def test_live_search_without_a_reranker_fails_closed(self):
+        self.assertEqual(self.live_search([0.99], active=False), ([], []))
+
+
 class HarnessTests(unittest.TestCase):
     def test_structured_call_repairs_once_then_gives_up(self):
         llm = FakeLLM(planning=["{bad", PLAN])
@@ -224,6 +264,10 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(ResearchPlan(sub_questions=[" a  b ", "a b", ""]).sub_questions, ["a b"])
         with self.assertRaises(ValueError):
             ResearchPlan(sub_questions=["  "])
+        # Long keyword lists fall below the relevance cutoff, so the planner must repair them.
+        with self.assertRaises(ValueError):
+            ResearchPlan(sub_questions=["short query", " ".join(["word"] * 21)])
+        self.assertEqual(len(ResearchPlan(sub_questions=[" ".join(["word"] * 20)]).sub_questions), 1)
 
     def test_budget_reserve(self):
         budget = RunBudget(max_calls=2)

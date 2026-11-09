@@ -166,8 +166,8 @@ plan ─► retrieve × N (same time) ─► collect ─► analyze ─► compa
 
 | Agent | Job |
 |---|---|
-| Planner | Splits the request into up to `RESEARCH_MAX_SUBQUESTIONS` focused searches (uses conversation history for follow-ups). |
-| Retriever (one per sub-question, run at the same time) | Runs the existing hybrid search + reranker; matches below the relevance cutoff are discarded, and live arXiv/Semantic Scholar search over MCP covers gaps when allowed. |
+| Planner | Splits the request into up to `RESEARCH_MAX_SUBQUESTIONS` short, self-contained search queries (at most 20 words each, since long keyword lists score below the relevance cutoff); uses conversation history for follow-ups. |
+| Retriever (one per sub-question, run at the same time) | Runs the existing hybrid search + reranker, keeps passages above the relevance cutoff and spreads them across different papers. When nothing qualifies and live research is allowed, it searches arXiv/Semantic Scholar over MCP; live abstracts must also pass the reranker's cutoff, and only those are auto-ingested. |
 | Collector | Merges evidence so every sub-question is represented, removes duplicates, and numbers sources 1..N. |
 | Analyst | Extracts each paper's problem, method, evaluation, findings and limitations. |
 | Comparator / Gap finder (run at the same time) | Compares the papers and lists open problems, each tied to the sources that show it. |
@@ -193,6 +193,7 @@ Deploying: this adds the `langgraph` dependency, so rebuild the image (`docker c
 
 ## Change Log & Execution History
 
+- [2026-11-09] Improved deep research retrieval after live testing: planner queries must be short and self-contained, each search spreads its passages across different papers, and live MCP results are reranked so off-topic papers are neither used nor auto-ingested.
 - [2026-11-09] Fixed the PDF chunker stopping after the first paper of every batch (it printed a word count from a variable removed in the page-provenance change); added a regression test that chunks several papers.
 - [2026-11-09] Added multi-agent deep research: LangGraph planner, parallel retrievers with live fallback, analyst, comparator, gap finder, streamed report writer and citation checker, with a harness for validated outputs, call budgets, context limits, deadlines and per-agent tracing; new `/api/research/stream` endpoint with its own rate limit, a Deep research chat switch, and the retrieval steps of `query_rag` moved into a reusable `retrieve_sources` with unchanged chat behaviour.
 - [2026-10-25] Fixed mobile navigation controls overriding desktop visibility and stretching into a white page-height bar, added compact dark button styles with keyboard focus, and refreshed cached UI assets.
