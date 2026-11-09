@@ -269,7 +269,8 @@ def main(reprocess=False):
         processed_parents += len(paper_parents)
 
         print(f"📄 Paper: '{paper['title'][:50]}...'")
-        print(f"   └─ Pages: {total_pages} | Words: {len(cleaned.split())} | Parents: {len(parent_chunks)} | Children (Stored): {len(paper_child_chunks)}")
+        words = sum(len(page["text"].split()) for page in pages)
+        print(f"   └─ Pages: {total_pages} | Words: {words} | Parents: {len(parent_chunks)} | Children (Stored): {len(paper_child_chunks)}")
         processed_count += 1
 
     out_path = os.path.join(data_dir, "paper_records")

@@ -193,6 +193,7 @@ Deploying: this adds the `langgraph` dependency, so rebuild the image (`docker c
 
 ## Change Log & Execution History
 
+- [2026-11-09] Fixed the PDF chunker stopping after the first paper of every batch (it printed a word count from a variable removed in the page-provenance change); added a regression test that chunks several papers.
 - [2026-11-09] Added multi-agent deep research: LangGraph planner, parallel retrievers with live fallback, analyst, comparator, gap finder, streamed report writer and citation checker, with a harness for validated outputs, call budgets, context limits, deadlines and per-agent tracing; new `/api/research/stream` endpoint with its own rate limit, a Deep research chat switch, and the retrieval steps of `query_rag` moved into a reusable `retrieve_sources` with unchanged chat behaviour.
 - [2026-10-25] Fixed mobile navigation controls overriding desktop visibility and stretching into a white page-height bar, added compact dark button styles with keyboard focus, and refreshed cached UI assets.
 - [2026-10-25] Added real Gemini answer streaming for local and live research with incremental Markdown rendering, source events, interruption handling, completed-only cache/history writes, stream regression checks, and reverse-proxy deployment guidance.
