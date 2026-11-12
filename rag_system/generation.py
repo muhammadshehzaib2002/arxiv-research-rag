@@ -1,20 +1,121 @@
-"""Bounded Gemini generation with explicit model fallback and usage accounting."""
+"""Bounded Gemini generation with explicit model fallback and usage accounting.
+
+When every Gemini model fails with a transient error (rate limit, quota, outage), text prompts
+fall back to Groq's OpenAI-compatible API, rotating across the configured Groq keys.
+"""
+import itertools
+import json
 import os
 import time
 from types import SimpleNamespace
 import google.generativeai as genai
+import requests
 
 from rag_system.observability import event, record_generation
-from rag_system.query_policy import remaining_seconds, GEMINI_TIMEOUT_SECONDS
+from rag_system.query_policy import QueryDeadlineExceeded, remaining_seconds, GEMINI_TIMEOUT_SECONDS
+
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+_groq_turn = itertools.count()
 
 
 class StreamInterruptedError(RuntimeError):
     """A partial answer must not be retried, cached, or treated as complete."""
 
 
+class GroqHTTPError(RuntimeError):
+    def __init__(self, status, detail):
+        super().__init__(f"Groq HTTP {status}: {detail}")
+        self.status = status
+
+
 def retryable(exc):
     return isinstance(exc, TimeoutError) or any(word in (type(exc).__name__ + " " + str(exc)).lower()
         for word in ("429", "503", "quota", "resourceexhausted", "unavailable", "deadlineexceeded", "timeout"))
+
+
+def groq_keys():
+    """GROQ_API_KEY plus GROQ_API_KEY1..GROQ_API_KEY9, without blanks or duplicates."""
+    names = ["GROQ_API_KEY"] + [f"GROQ_API_KEY{i}" for i in range(1, 10)]
+    return list(dict.fromkeys(value for value in (os.getenv(name, "").strip() for name in names) if value))
+
+
+def _groq_usage(usage):
+    usage = usage or {}
+    return SimpleNamespace(prompt_token_count=usage.get("prompt_tokens"),
+                           candidates_token_count=usage.get("completion_tokens"),
+                           total_token_count=usage.get("total_tokens"))
+
+
+def _groq_request(key, body, on_token, timeout):
+    """One Groq call; returns (text, usage dict). Streams through `on_token` when given."""
+    stream = on_token is not None
+    with requests.post(GROQ_URL, json=body, timeout=timeout, stream=stream,
+                       headers={"Authorization": f"Bearer {key}"}) as response:
+        if response.status_code != 200:
+            raise GroqHTTPError(response.status_code, response.text[:300])
+        if not stream:
+            data = response.json()
+            return data["choices"][0]["message"].get("content") or "", data.get("usage")
+        parts, usage = [], None
+        for line in response.iter_lines(decode_unicode=True):
+            remaining_seconds()
+            if not line or not line.startswith("data:"):
+                continue
+            payload = line[5:].strip()
+            if payload == "[DONE]":
+                break
+            chunk = json.loads(payload)
+            usage = chunk.get("usage") or (chunk.get("x_groq") or {}).get("usage") or usage
+            for choice in chunk.get("choices", [])[:1]:
+                piece = (choice.get("delta") or {}).get("content")
+                if piece:
+                    parts.append(piece)
+                    on_token(piece)
+        return "".join(parts), usage
+
+
+def groq_generate(prompt, keys, on_token=None, json_mode=False, timeout_cap=GEMINI_TIMEOUT_SECONDS):
+    """Ask Groq, starting from a rotating key and moving on when a key is limited or rejected."""
+    model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
+    name = f"groq/{model}"
+    body = {"model": model, "messages": [{"role": "user", "content": prompt}]}
+    if json_mode:
+        body["response_format"] = {"type": "json_object"}
+    if on_token is not None:
+        body["stream"] = True
+    start = next(_groq_turn) % len(keys)
+    last_error = None
+    for key in keys[start:] + keys[:start]:
+        emitted = []
+        def track(piece):
+            emitted.append(piece)
+            on_token(piece)
+        try:
+            text, usage = _groq_request(key, body, track if on_token is not None else None,
+                                        remaining_seconds(timeout_cap))
+            if not text.strip():
+                raise ValueError("The model returned no answer text.")
+            result = SimpleNamespace(text=text, usage_metadata=_groq_usage(usage))
+            record_generation(name, response=result)
+            event("generation_fallback_succeeded", model=name)
+            return result
+        except QueryDeadlineExceeded:
+            raise
+        except Exception as exc:
+            record_generation(name, error=exc)
+            last_error = exc
+            if emitted:
+                raise StreamInterruptedError("The answer stream was interrupted. Please try again.") from exc
+            key_problem = isinstance(exc, GroqHTTPError) and exc.status in (401, 403)
+            if not (key_problem or retryable(exc) or isinstance(exc, requests.RequestException)):
+                raise
+    raise last_error
+
+
+def _wants_json(kwargs):
+    config = kwargs.get("generation_config")
+    mime = config.get("response_mime_type") if isinstance(config, dict) else getattr(config, "response_mime_type", None)
+    return mime == "application/json"
 
 
 def generate_content(prompt, model_name=None, on_token=None, **kwargs):
@@ -68,4 +169,10 @@ def generate_content(prompt, model_name=None, on_token=None, **kwargs):
                     time.sleep(min(0.25, remaining_seconds(0.25)))
         if index + 1 < len(models):
             event("generation_fallback", from_model=name, to_model=models[index + 1])
+    keys = groq_keys()
+    # Groq takes text only; image prompts (PDF visual transcription) stay on Gemini.
+    if keys and isinstance(prompt, str):
+        event("generation_fallback", from_model=models[-1], to_model="groq")
+        return groq_generate(prompt, keys, on_token=on_token, json_mode=_wants_json(kwargs),
+                             timeout_cap=timeout_cap)
     raise last_error

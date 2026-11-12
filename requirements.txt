@@ -9,3 +9,4 @@ mcp>=1.0.0
 filelock>=3.12,<4
 pymupdf>=1.26,<2
 langgraph>=1.2,<2
+requests>=2.31,<3
