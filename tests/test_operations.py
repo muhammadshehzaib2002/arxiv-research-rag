@@ -16,7 +16,76 @@ class OperationsTests(unittest.TestCase):
         for name, value in (("_counts", Counter()), ("_models", {}), ("_failures", deque()), ("_latencies", deque())):
             self.enterContext(patch.object(obs, name, value))
         self.enterContext(patch.dict(os.environ, {"LLM_FALLBACK_MODELS": "", "RAG_MODEL_PRICING_JSON": "{}"}))
+        self.enterContext(patch.object(generation, "groq_keys", return_value=[]))
         set_deadline(time.monotonic() + 40)
+
+    class GroqResponse:
+        def __init__(self, status=200, body=None, lines=()):
+            self.status_code, self.body, self.lines, self.text = status, body, lines, json.dumps(body or {})
+        def __enter__(self):
+            return self
+        def __exit__(self, *exc):
+            return False
+        def json(self):
+            return self.body
+        def iter_lines(self, decode_unicode=False):
+            return iter(self.lines)
+
+    def test_rate_limited_gemini_falls_back_to_groq_and_rotates_keys(self):
+        gemini = Mock()
+        gemini.generate_content.side_effect = RuntimeError("429 ResourceExhausted: quota")
+        calls = []
+        def post(url, json=None, headers=None, **kwargs):
+            calls.append((headers["Authorization"], json))
+            if len(calls) == 1:
+                return self.GroqResponse(429, {"error": "rate limited"})
+            return self.GroqResponse(body={"choices": [{"message": {"content": '{"ok": true}'}}],
+                                           "usage": {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}})
+        with patch.object(generation, "groq_keys", return_value=["k1", "k2"]), \
+                patch.object(generation, "_groq_turn", iter([0])), \
+                patch.object(generation.genai, "GenerativeModel", return_value=gemini), \
+                patch.object(generation.requests, "post", side_effect=post), \
+                patch.object(generation.time, "sleep"), \
+                patch.dict(os.environ, {"GROQ_MODEL": "groq-model"}):
+            result = generation.generate_content("prompt", model_name="primary",
+                                                 generation_config={"response_mime_type": "application/json"})
+        self.assertEqual(result.text, '{"ok": true}')
+        self.assertEqual([auth for auth, _ in calls], ["Bearer k1", "Bearer k2"])
+        self.assertEqual(calls[1][1]["model"], "groq-model")
+        self.assertEqual(calls[1][1]["response_format"], {"type": "json_object"})
+        models = obs.metrics_snapshot()["generation_models"]
+        self.assertEqual(models["primary"]["failures"], 2)
+        self.assertEqual(models["groq/groq-model"]["failures"], 1)
+        self.assertEqual(models["groq/groq-model"]["total_tokens"], 10)
+
+    def test_groq_fallback_streams_tokens(self):
+        gemini = Mock()
+        gemini.generate_content.side_effect = RuntimeError("503 unavailable")
+        lines = ["", 'data: {"choices": [{"delta": {"content": "Hel"}}]}',
+                 'data: {"choices": [{"delta": {"content": "lo"}}], "x_groq": {"usage": {"total_tokens": 4}}}',
+                 "data: [DONE]"]
+        tokens = []
+        with patch.object(generation, "groq_keys", return_value=["k1"]), \
+                patch.object(generation.genai, "GenerativeModel", return_value=gemini), \
+                patch.object(generation.requests, "post", return_value=self.GroqResponse(lines=lines)) as post, \
+                patch.object(generation.time, "sleep"):
+            result = generation.generate_content("prompt", model_name="primary", on_token=tokens.append)
+        self.assertEqual((result.text, tokens), ("Hello", ["Hel", "lo"]))
+        self.assertTrue(post.call_args.kwargs["json"]["stream"])
+        self.assertEqual(result.usage_metadata.total_token_count, 4)
+
+    def test_image_prompts_and_permanent_errors_never_reach_groq(self):
+        gemini = Mock()
+        gemini.generate_content.side_effect = RuntimeError("429 quota")
+        with patch.object(generation, "groq_keys", return_value=["k1"]), \
+                patch.object(generation.genai, "GenerativeModel", return_value=gemini), \
+                patch.object(generation.requests, "post") as post, patch.object(generation.time, "sleep"):
+            with self.assertRaises(RuntimeError):
+                generation.generate_content(["describe", {"mime_type": "image/png", "data": b""}], model_name="m")
+            gemini.generate_content.side_effect = ValueError("invalid request")
+            with self.assertRaises(ValueError):
+                generation.generate_content("prompt", model_name="m")
+        post.assert_not_called()
 
     def test_request_id_reaches_worker_thread_and_response(self):
         def work(*args, **kwargs):
