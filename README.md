@@ -195,6 +195,7 @@ Deploying: this adds the `langgraph` dependency, so rebuild the image (`docker c
 
 ## Change Log & Execution History
 
+- [2026-11-14] `LLM_PROVIDER=groq` now asks Groq first for text prompts and keeps Gemini as the backup. On the live server `gemini-3.6-flash` sometimes sent nothing for 42 s, using up the 90 s chat limit before the Groq fallback could run, while Groq answered in under a second.
 - [2026-11-13] Added Groq as a backup model provider. When every Gemini model fails with a rate limit, quota or outage error, text prompts (chat answers, query parsing and every deep research agent, streaming included) go to Groq's `GROQ_MODEL` (default `openai/gpt-oss-120b`), rotating across `GROQ_API_KEY` and `GROQ_API_KEY1`..`GROQ_API_KEY9` and skipping keys that are limited or rejected. Image prompts stay on Gemini. Before this, deep research failed outright whenever the Gemini free-tier per-minute limit was hit.
 - [2026-11-09] Live arXiv search now sends a question's topic words (all required, then a looser keyword retry) instead of the whole sentence, and downloads only the results it needs. In live tests relevant papers rose from 0/5 to 5/5 for a weather-forecasting question and searches took 2-3 s instead of 8-9 s, so chat answers questions it previously refused.
 - [2026-11-09] Made deep research about 30% faster to first text (122 s to 86 s in a live test) by running the analyst, comparator and gap finder at the same time on the evidence instead of waiting for the analysis, and by capping how much each writes.

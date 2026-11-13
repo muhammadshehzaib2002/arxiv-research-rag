@@ -74,6 +74,20 @@ class OperationsTests(unittest.TestCase):
         self.assertTrue(post.call_args.kwargs["json"]["stream"])
         self.assertEqual(result.usage_metadata.total_token_count, 4)
 
+    def test_groq_first_provider_skips_gemini_and_falls_back_to_it(self):
+        gemini = Mock()
+        gemini.generate_content.return_value = SimpleNamespace(text="from gemini", usage_metadata=None)
+        ok = self.GroqResponse(body={"choices": [{"message": {"content": "from groq"}}]})
+        with patch.object(generation, "groq_keys", return_value=["k1"]), \
+                patch.object(generation.genai, "GenerativeModel", return_value=gemini), \
+                patch.dict(os.environ, {"LLM_PROVIDER": "groq"}), patch.object(generation.time, "sleep"):
+            with patch.object(generation.requests, "post", return_value=ok):
+                self.assertEqual(generation.generate_content("prompt", model_name="m").text, "from groq")
+            gemini.generate_content.assert_not_called()
+            with patch.object(generation.requests, "post", return_value=self.GroqResponse(500, {"error": "down"})):
+                self.assertEqual(generation.generate_content("prompt", model_name="m").text, "from gemini")
+            gemini.generate_content.assert_called_once()
+
     def test_image_prompts_and_permanent_errors_never_reach_groq(self):
         gemini = Mock()
         gemini.generate_content.side_effect = RuntimeError("429 quota")
