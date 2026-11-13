@@ -16,6 +16,10 @@ from rag_system.query_policy import QueryDeadlineExceeded, remaining_seconds, GE
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 _groq_turn = itertools.count()
+# gpt-oss writes citations as 【Source 1】 with non-breaking hyphens and narrow spaces; the
+# frontend links and the citation checker only recognise plain "[Source 1]".
+_GROQ_TEXT_FIXES = str.maketrans({"【": "[", "】": "]", "‐": "-", "‑": "-",
+                                  " ": " ", " ": " "})
 
 
 class StreamInterruptedError(RuntimeError):
@@ -55,7 +59,9 @@ def _groq_request(key, body, on_token, timeout):
             raise GroqHTTPError(response.status_code, response.text[:300])
         if not stream:
             data = response.json()
-            return data["choices"][0]["message"].get("content") or "", data.get("usage")
+            return (data["choices"][0]["message"].get("content") or "").translate(_GROQ_TEXT_FIXES), data.get("usage")
+        # The event stream names no charset, so requests would decode its UTF-8 as Latin-1.
+        response.encoding = "utf-8"
         parts, usage = [], None
         for line in response.iter_lines(decode_unicode=True):
             remaining_seconds()
@@ -67,7 +73,7 @@ def _groq_request(key, body, on_token, timeout):
             chunk = json.loads(payload)
             usage = chunk.get("usage") or (chunk.get("x_groq") or {}).get("usage") or usage
             for choice in chunk.get("choices", [])[:1]:
-                piece = (choice.get("delta") or {}).get("content")
+                piece = ((choice.get("delta") or {}).get("content") or "").translate(_GROQ_TEXT_FIXES)
                 if piece:
                     parts.append(piece)
                     on_token(piece)
