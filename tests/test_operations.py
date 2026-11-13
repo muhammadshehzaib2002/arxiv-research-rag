@@ -74,6 +74,21 @@ class OperationsTests(unittest.TestCase):
         self.assertTrue(post.call_args.kwargs["json"]["stream"])
         self.assertEqual(result.usage_metadata.total_token_count, 4)
 
+    def test_groq_stream_is_utf8_and_citations_are_plain(self):
+        import io, requests
+        events = ['data: {"choices": [{"delta": {"content": "Coupled‑quintessence ΛCDM"}}]}',
+                  'data: {"choices": [{"delta": {"content": " 【Source 1】."}}]}', "data: [DONE]"]
+        raw = requests.Response()
+        raw.status_code, raw.raw = 200, io.BytesIO("\n\n".join(events).encode("utf-8"))
+        raw.headers["Content-Type"] = "text/event-stream"  # no charset, like Groq
+        raw.encoding = requests.utils.get_encoding_from_headers(raw.headers)  # what requests picks: Latin-1
+        tokens = []
+        with patch.object(generation.requests, "post", return_value=raw), patch.dict(os.environ, {"LLM_PROVIDER": "groq"}), \
+                patch.object(generation, "groq_keys", return_value=["k1"]):
+            result = generation.generate_content("prompt", on_token=tokens.append)
+        self.assertEqual(result.text, "Coupled-quintessence ΛCDM [Source 1].")
+        self.assertEqual("".join(tokens), result.text)
+
     def test_groq_first_provider_skips_gemini_and_falls_back_to_it(self):
         gemini = Mock()
         gemini.generate_content.return_value = SimpleNamespace(text="from gemini", usage_metadata=None)
