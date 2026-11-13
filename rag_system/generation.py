@@ -74,7 +74,8 @@ def _groq_request(key, body, on_token, timeout):
         return "".join(parts), usage
 
 
-def groq_generate(prompt, keys, on_token=None, json_mode=False, timeout_cap=GEMINI_TIMEOUT_SECONDS):
+def groq_generate(prompt, keys, on_token=None, json_mode=False, timeout_cap=GEMINI_TIMEOUT_SECONDS,
+                  fallback=True):
     """Ask Groq, starting from a rotating key and moving on when a key is limited or rejected."""
     model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
     name = f"groq/{model}"
@@ -97,7 +98,8 @@ def groq_generate(prompt, keys, on_token=None, json_mode=False, timeout_cap=GEMI
                 raise ValueError("The model returned no answer text.")
             result = SimpleNamespace(text=text, usage_metadata=_groq_usage(usage))
             record_generation(name, response=result)
-            event("generation_fallback_succeeded", model=name)
+            if fallback:
+                event("generation_fallback_succeeded", model=name)
             return result
         except QueryDeadlineExceeded:
             raise
@@ -127,6 +129,22 @@ def generate_content(prompt, model_name=None, on_token=None, **kwargs):
     primary_model = kwargs.pop("primary_model", None)
     # Long research reports may raise the per-call cap; the request deadline still applies.
     timeout_cap = float(kwargs.pop("timeout_cap", GEMINI_TIMEOUT_SECONDS))
+    # Groq takes text only; image prompts (PDF visual transcription) stay on Gemini.
+    keys = groq_keys() if isinstance(prompt, str) else []
+    json_mode = _wants_json(kwargs)
+    # LLM_PROVIDER=groq asks Groq first and keeps Gemini as the backup; a caller-supplied
+    # model object (the evaluation judge) always stays on Gemini.
+    groq_first = (bool(keys) and primary_model is None
+                  and os.getenv("LLM_PROVIDER", "gemini").strip().lower() == "groq")
+    if groq_first:
+        try:
+            return groq_generate(prompt, keys, on_token=on_token, json_mode=json_mode,
+                                 timeout_cap=timeout_cap, fallback=False)
+        except (QueryDeadlineExceeded, StreamInterruptedError):
+            raise
+        except Exception as exc:
+            last_error = exc
+            event("generation_fallback", from_model="groq", to_model=models[0])
     for index, name in enumerate(models):
         for attempt in range(2):
             emitted = False
@@ -153,7 +171,7 @@ def generate_content(prompt, model_name=None, on_token=None, **kwargs):
                     if not answer_parts:
                         raise ValueError("The model returned no answer text.")
                 record_generation(name, response=response)
-                if index:
+                if index or groq_first:
                     event("generation_fallback_succeeded", model=name)
                 return (SimpleNamespace(text="".join(answer_parts), usage_metadata=response.usage_metadata)
                         if on_token is not None else response)
@@ -169,10 +187,7 @@ def generate_content(prompt, model_name=None, on_token=None, **kwargs):
                     time.sleep(min(0.25, remaining_seconds(0.25)))
         if index + 1 < len(models):
             event("generation_fallback", from_model=name, to_model=models[index + 1])
-    keys = groq_keys()
-    # Groq takes text only; image prompts (PDF visual transcription) stay on Gemini.
-    if keys and isinstance(prompt, str):
+    if keys and not groq_first:
         event("generation_fallback", from_model=models[-1], to_model="groq")
-        return groq_generate(prompt, keys, on_token=on_token, json_mode=_wants_json(kwargs),
-                             timeout_cap=timeout_cap)
+        return groq_generate(prompt, keys, on_token=on_token, json_mode=json_mode, timeout_cap=timeout_cap)
     raise last_error
