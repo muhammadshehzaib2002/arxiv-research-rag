@@ -1,5 +1,16 @@
 import { formatMarkdown } from "../utils/helpers.js?v=20261025-stream";
 
+const AGENT_LABELS = {
+    planner: "Breaking the question into focused sub-questions",
+    retriever: "Searching saved papers",
+    guardrail: "Checking that the evidence is relevant",
+    analyst: "Reading the papers: methods, results and limitations",
+    comparator: "Comparing approaches across papers",
+    gap_finder: "Looking for open questions and research gaps",
+    writer: "Writing the report with citations",
+    citation_checker: "Checking claims against the cited papers"
+};
+
 /**
  * Web Component for RAG Chat interface.
  */
@@ -42,19 +53,22 @@ class RagChat extends HTMLElement {
 
             <footer class="input-panel">
                 <form id="chat-form" class="input-form">
-                    <div class="input-wrapper">
-                        <textarea id="chat-input" placeholder="Type your query about arXiv papers..." rows="1" required></textarea>
-                        <button type="submit" class="send-btn" id="send-btn" aria-label="Send question" title="Send question">
-                            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
-                        </button>
+                    <div class="composer">
+                        <textarea id="chat-input" placeholder="Ask about arXiv papers..." rows="1" required aria-label="Your question"></textarea>
+                        <div class="composer-toolbar">
+                            <label class="mode-chip" title="Plans sub-questions, compares papers, finds research gaps and checks citations">
+                                <input type="checkbox" id="deep-research-toggle" aria-describedby="deep-research-hint">
+                                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M11 8v6M8 11h6"/></svg>
+                                <span>Deep research</span>
+                            </label>
+                            <button type="submit" class="send-btn" id="send-btn" aria-label="Send question" title="Send question">
+                                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                            </button>
+                        </div>
                     </div>
-                    <div class="input-options">
-                        <label class="mode-toggle">
-                            <input type="checkbox" id="deep-research-toggle" aria-describedby="deep-research-hint">
-                            <span class="mode-switch" aria-hidden="true"></span>
-                            <span>Deep research</span>
-                        </label>
-                        <span id="deep-research-hint" class="mode-hint">Plans sub-questions, compares papers, finds research gaps and checks citations. Takes about a minute.</span>
+                    <div class="composer-hint">
+                        <span id="deep-research-hint" class="mode-hint">Deep research plans sub-questions, compares papers, finds research gaps and checks citations. Takes about a minute.</span>
+                        <span class="kbd-hint">Enter to send · Shift + Enter for a new line</span>
                     </div>
                 </form>
             </footer>
@@ -77,10 +91,18 @@ class RagChat extends HTMLElement {
             }));
         });
 
+        // Grow the input with its text, up to the CSS max-height, instead of scrolling one line.
+        const autoGrow = () => {
+            chatInput.style.height = "auto";
+            chatInput.style.height = `${chatInput.scrollHeight}px`;
+        };
+        chatInput.addEventListener("input", autoGrow);
+
         // Click on suggestion buttons
         this.querySelectorAll(".example-btn").forEach(btn => {
             btn.addEventListener("click", () => {
                 chatInput.value = btn.textContent;
+                autoGrow();
                 chatInput.focus();
             });
         });
@@ -136,11 +158,12 @@ class RagChat extends HTMLElement {
         this.querySelector("#chat-form").setAttribute("aria-busy", String(busy));
     }
 
-    /** Show the planner's sub-questions inside the loading bubble. */
+    /** Show the planner's sub-questions in the thinking panel, under the planner step. */
     showResearchPlan(id, subQuestions) {
-        const bubble = this.querySelector(`#${id} .message-bubble`);
-        if (!bubble || !subQuestions?.length) return;
-        bubble.querySelector(".research-plan")?.remove();
+        const wrapper = this.activeThinking(id);
+        if (!wrapper || !subQuestions?.length) return;
+        wrapper.plan = subQuestions;
+        wrapper.querySelector(".research-plan")?.remove();
         const plan = document.createElement("div");
         plan.className = "research-plan";
         const heading = document.createElement("p");
@@ -152,7 +175,8 @@ class RagChat extends HTMLElement {
             list.appendChild(item);
         }
         plan.append(heading, list);
-        bubble.appendChild(plan);
+        const planner = this.findStep(wrapper, "planner");
+        (planner?.querySelector(".step-content") || wrapper.querySelector(".thinking-body")).appendChild(plan);
         this.scrollToBottom();
     }
 
@@ -271,42 +295,135 @@ class RagChat extends HTMLElement {
     }
 
     /**
-     * Append the loading placeholder bubble.
-     * @returns {string} Id of the loading bubble.
+     * Append the collapsible "thinking" panel that lists each step while the answer is prepared.
+     * @returns {string} Id of the panel.
      */
     appendLoadingBubble() {
         const feed = this.querySelector("#message-feed");
-        const bubbleId = "loading-" + Date.now();
+        const panelId = "loading-" + Date.now();
 
         const wrapper = document.createElement("div");
-        wrapper.className = "message-wrapper ai";
-        wrapper.id = bubbleId;
-
-        const bubble = document.createElement("div");
-        bubble.className = "message-bubble";
-        bubble.style.width = "60%";
-
-        bubble.innerHTML = `
-            <div class="skeleton-msg">
-                <div class="skeleton-line long"></div>
-                <div class="skeleton-line medium"></div>
-                <div class="skeleton-line short"></div>
-            </div>
-            <p class="loading-status" role="status" aria-live="polite">Checking saved research papers...</p>
+        wrapper.className = "message-wrapper thinking-wrapper";
+        wrapper.id = panelId;
+        wrapper.innerHTML = `
+            <details class="thinking" open>
+                <summary>
+                    <span class="thinking-indicator" aria-hidden="true"></span>
+                    <span class="thinking-label loading-status" role="status" aria-live="polite">Checking saved research papers...</span>
+                    <span class="thinking-time" aria-hidden="true"></span>
+                    <svg class="thinking-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </summary>
+                <div class="thinking-body"><ol class="thinking-steps"></ol></div>
+            </details>
         `;
+        wrapper.startedAt = Date.now();
+        const time = wrapper.querySelector(".thinking-time");
+        wrapper.timer = setInterval(() => {
+            time.textContent = `${Math.round((Date.now() - wrapper.startedAt) / 1000)}s`;
+        }, 1000);
+        wrapper.timer?.unref?.();
 
-        wrapper.appendChild(bubble);
         feed.appendChild(wrapper);
         this.scrollToBottom();
-        return bubbleId;
+        return panelId;
+    }
+
+    /** The thinking panel with this id, or null once it has finished. */
+    activeThinking(id) {
+        const wrapper = this.querySelector(`#${id}`);
+        return wrapper && !wrapper.dataset.finished ? wrapper : null;
+    }
+
+    findStep(wrapper, key) {
+        return [...wrapper.querySelectorAll(".thinking-step")].find(step => step.dataset.key === key) || null;
+    }
+
+    /** Text is always inserted with textContent: step labels can include model-written questions. */
+    createStep(text, key) {
+        const step = document.createElement("li");
+        step.className = "thinking-step running";
+        step.dataset.key = key;
+        step.innerHTML = `<span class="step-icon" aria-hidden="true"></span><div class="step-content"><div class="step-line"><span class="step-text"></span><span class="step-meta"></span></div></div>`;
+        step.querySelector(".step-text").textContent = text;
+        return step;
+    }
+
+    setStepState(step, state) {
+        step.classList.remove("running", "done", "failed", "degraded");
+        step.classList.add(state);
+    }
+
+    /** Add a progress stage as a step (quick answers); the previous stage is marked done. */
+    addThinkingStep(id, text) {
+        const wrapper = this.activeThinking(id);
+        if (!wrapper || !text) return;
+        const steps = wrapper.querySelector(".thinking-steps");
+        const last = steps.lastElementChild;
+        if (last?.dataset.key === "stage") {
+            if (last.querySelector(".step-text").textContent === text) return;
+            this.setStepState(last, "done");
+            last.dataset.key = "stage-done";
+        }
+        steps.appendChild(this.createStep(text, "stage"));
+        this.updateLoadingStatus(id, text);
+    }
+
+    /** Show a deep-research agent step as running, done, degraded or failed. */
+    updateAgentStep(id, event) {
+        const wrapper = this.activeThinking(id);
+        if (!wrapper || !event?.agent) return;
+        const key = event.sub_question ? `${event.agent}-${event.sub_question}` : event.agent;
+        let step = this.findStep(wrapper, key);
+        if (!step) {
+            const question = event.agent === "retriever" ? wrapper.plan?.[event.sub_question - 1] : null;
+            const label = question ? `Searching: ${question}`
+                : AGENT_LABELS[event.agent] || event.agent.replace(/_/g, " ");
+            step = this.createStep(label, key);
+            wrapper.querySelector(".thinking-steps").appendChild(step);
+        }
+        const state = event.status === "running" ? "running"
+            : event.status === "failed" ? "failed"
+            : event.status === "degraded" ? "degraded" : "done";
+        this.setStepState(step, state);
+        const meta = [];
+        if (state === "degraded") meta.push("partial");
+        if (state === "failed") meta.push("failed");
+        if (Number.isFinite(event.duration_ms) && state !== "running") meta.push(`${(event.duration_ms / 1000).toFixed(1)}s`);
+        step.querySelector(".step-meta").textContent = meta.join(" · ");
+        this.scrollToBottom();
     }
 
     updateLoadingStatus(id, message) {
-        const status = this.querySelector(`#${id} .loading-status`);
+        const status = this.activeThinking(id)?.querySelector(".loading-status");
         if (status) {
             status.textContent = message;
             this.scrollToBottom();
         }
+    }
+
+    /**
+     * Stop the timer and fold the panel into "Thought for Ns". Panels with no real
+     * steps (cache hits, greetings) are removed. Safe to call more than once.
+     */
+    finishThinking(id, { failed = false } = {}) {
+        const wrapper = this.activeThinking(id);
+        if (!wrapper) return;
+        wrapper.dataset.finished = "true";
+        clearInterval(wrapper.timer);
+        const steps = wrapper.querySelectorAll(".thinking-step");
+        if (steps.length <= 1 && !wrapper.plan) {
+            wrapper.remove();
+            return;
+        }
+        for (const step of steps) {
+            if (step.classList.contains("running")) this.setStepState(step, failed ? "failed" : "done");
+        }
+        const seconds = Math.max(1, Math.round((Date.now() - wrapper.startedAt) / 1000));
+        const details = wrapper.querySelector(".thinking");
+        details.classList.add(failed ? "stopped" : "finished");
+        details.open = false;
+        wrapper.querySelector(".thinking-time").textContent = "";
+        wrapper.querySelector(".thinking-label").textContent = failed ? `Stopped after ${seconds}s` : `Thought for ${seconds}s`;
     }
 
     /**

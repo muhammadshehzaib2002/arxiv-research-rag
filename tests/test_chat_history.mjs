@@ -25,6 +25,7 @@ const messages = [];
 chat.appendMessage = (text, sender) => messages.push({ text, sender });
 chat.appendLoadingBubble = () => "loading";
 chat.removeBubble = chat.updateLoadingStatus = chat.updateSourceBadgeCount = () => {};
+chat.finishThinking = chat.addThinkingStep = chat.updateAgentStep = () => {};
 const sidebar = new HTMLElement();
 sidebar.getFilters = () => ({ paperId: "paper-a", publishedAfter: "2025-01-01", minPages: 10 });
 sidebar.setPapers = sidebar.setStats = () => {};

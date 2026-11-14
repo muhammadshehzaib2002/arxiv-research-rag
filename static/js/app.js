@@ -3,7 +3,7 @@ import { showToast } from "./utils/helpers.js?v=20261025-stream";
 
 // Import Web Components to register them
 import "./components/RagSidebar.js?v=20261025-menu";
-import "./components/RagChat.js?v=20261109-research";
+import "./components/RagChat.js?v=20261114-thinking";
 import "./components/RagSources.js?v=20261025-stream";
 import "./components/RagEvaluation.js?v=20261025-stream";
 
@@ -100,7 +100,6 @@ document.addEventListener("DOMContentLoaded", () => {
         chat.appendMessage(queryText, "user");
         const loadingId = chat.appendLoadingBubble();
         let currentStage = deepResearch ? "planning" : "local_search";
-        if (deepResearch) chat.updateLoadingStatus(loadingId, "Planning the research: breaking your question into focused searches...");
         const slowSearchTimer = setTimeout(() => {
             if (currentStage === "local_search") {
                 chat.updateLoadingStatus(loadingId, "Still checking saved research papers. This is taking a little longer than usual...");
@@ -117,6 +116,14 @@ document.addEventListener("DOMContentLoaded", () => {
             analyzing: "Reading the papers: pulling out methods, comparing them and looking for open questions...",
             writing_report: "Writing the research report with citations..."
         };
+        // Quick answers list each stage as a step; deep research lists its agents instead,
+        // so its stages only change the panel's headline.
+        const showStage = stage => {
+            if (!progressMessages[stage]) return;
+            if (deepResearch) chat.updateLoadingStatus(loadingId, progressMessages[stage]);
+            else chat.addThinkingStep(loadingId, progressMessages[stage]);
+        };
+        showStage(currentStage);
         let plannedQuestions = 0;
         let searchedQuestions = 0;
 
@@ -141,7 +148,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }, (stage) => {
                 currentStage = stage;
                 if (stage === "verifying") chat.setVerificationPending(answerBubble);
-                else if (progressMessages[stage]) chat.updateLoadingStatus(loadingId, progressMessages[stage]);
+                else showStage(stage);
             }, (event) => {
                 if (event.type === "sources") {
                     answerSources = event.sources || [];
@@ -150,7 +157,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 } else if (event.type === "delta" && event.text) {
                     answerText += event.text;
                     if (!answerBubble) {
-                        chat.removeBubble(loadingId);
+                        chat.finishThinking(loadingId);
                         answerBubble = chat.appendMessage("", "ai", answerSources);
                         paintAnswer();
                     } else if (paintTimer === null) {
@@ -159,18 +166,21 @@ document.addEventListener("DOMContentLoaded", () => {
                     }
                 }
             }, (event) => {
-                // Deep research only: show the plan, then count finished searches.
+                // Deep research only: show the plan and each agent step, and count finished searches.
                 if (event.type === "plan") {
                     plannedQuestions = event.sub_questions.length;
                     chat.showResearchPlan(loadingId, event.sub_questions);
-                } else if (event.agent === "retriever" && event.status !== "running" && plannedQuestions) {
+                    return;
+                }
+                chat.updateAgentStep(loadingId, event);
+                if (event.agent === "retriever" && event.status !== "running" && plannedQuestions) {
                     searchedQuestions += 1;
                     chat.updateLoadingStatus(loadingId, `Searched ${searchedQuestions} of ${plannedQuestions} parts of the question...`);
                 }
             });
 
-            // 3. Remove Loading Bubble
-            chat.removeBubble(loadingId);
+            // 3. Fold the thinking panel (it stays above the answer)
+            chat.finishThinking(loadingId);
 
             // 4. Render AI response and associated sources
             clearTimeout(paintTimer);
@@ -198,7 +208,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 chat.markMessageIncomplete(answerBubble);
             }
             console.error("Query Error:", err);
-            chat.removeBubble(loadingId);
+            chat.finishThinking(loadingId, { failed: true });
             chat.appendMessage(`❌ **Error querying pipeline**: ${err.message}`, "ai");
             showToast("Failed to run RAG query", "error");
         } finally {

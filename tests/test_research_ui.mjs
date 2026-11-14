@@ -35,8 +35,12 @@ globalThis.fetch = async (url, options) => {
             unsupported: [], partly_supported: [] };
     return new Response(new ReadableStream({ start(controller) {
         controller.enqueue(encode({ type: "status", stage: "planning" }));
+        controller.enqueue(encode({ type: "agent", agent: "planner", status: "running" }));
+        controller.enqueue(encode({ type: "agent", agent: "planner", status: "done", duration_ms: 1200, sub_questions: 2 }));
         controller.enqueue(encode({ type: "plan", sub_questions: ["How are RAG systems evaluated?", "What limits them?"] }));
-        controller.enqueue(encode({ type: "agent", agent: "retriever", status: "done", sub_question: 1 }));
+        controller.enqueue(encode({ type: "agent", agent: "retriever", status: "running", sub_question: 1 }));
+        controller.enqueue(encode({ type: "agent", agent: "retriever", status: "done", sub_question: 1, duration_ms: 800 }));
+        controller.enqueue(encode({ type: "agent", agent: "retriever", status: "running", sub_question: 2 }));
         controller.enqueue(encode({ type: "sources", sources }));
         releaseReport = () => {
             controller.enqueue(encode({ type: "delta", text: report }));
@@ -98,7 +102,25 @@ try {
     assert.deepEqual(plan, ["How are RAG systems evaluated?", "What limits them?"]);
     assert.match(chat.querySelector(".loading-status").textContent, /Searched 1 of 2/);
     assert.equal(toggle.disabled, true);
+
+    // The thinking panel lists each agent step live, with the plan under the planner step.
+    const thinking = chat.querySelector(".thinking-wrapper");
+    assert.equal(thinking.querySelector(".thinking").open, true, "The panel is open while agents work.");
+    const steps = [...thinking.querySelectorAll(".thinking-step")];
+    assert.deepEqual(steps.map(step => step.querySelector(".step-text").textContent), [
+        "Breaking the question into focused sub-questions",
+        "Searching: How are RAG systems evaluated?",
+        "Searching: What limits them?"]);
+    assert.deepEqual(steps.map(step => step.classList.contains("done")), [true, true, false]);
+    assert.ok(steps[0].querySelector(".research-plan"), "The plan sits under the planner step.");
+    assert.equal(steps[1].querySelector(".step-meta").textContent, "0.8s");
     await finish();
+
+    // Once the report arrives the panel folds into a summary and stays above the answer.
+    assert.equal(thinking.querySelector(".thinking").open, false);
+    assert.match(thinking.querySelector(".thinking-label").textContent, /^Thought for \d+s$/);
+    assert.equal(thinking.querySelectorAll(".thinking-step.running").length, 0);
+    assert.equal(thinking.nextElementSibling.classList.contains("ai"), true);
 
     const answers = chat.querySelectorAll(".message-wrapper.ai");
     const last = answers[answers.length - 1];
