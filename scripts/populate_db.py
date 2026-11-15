@@ -184,15 +184,128 @@ def populate_database(rebuild=False, refresh=False):
     print(f"\n🎉 Database population and keyword synchronization complete in {duration:.2f} seconds!")
     print(f"👉 Total items stored in '{COLLECTION_NAME}': {collection.count()}")
 
+FTS_DB_PATH = os.path.join("data", "bm25_fts.db")
+STAGING_PATH = os.getenv("CHROMA_STAGING_PATH", os.path.join("data", "chroma_staging"))
+FTS_COLUMNS = ("chunk_id", "paper_id", "title", "authors", "published", "published_int", "total_pages",
+               "chunk_index", "word_count", "parent_id", "pdf_url", "text", "page_start", "page_end",
+               "extraction_version", "extraction_warning")
+
+
+def load_skip_list(path):
+    """Paper IDs to leave out: a find_offtopic_papers JSON report (its off-topic papers) or one ID per line."""
+    if not path:
+        return set()
+    with open(path, "r", encoding="utf-8") as f:
+        text = f.read()
+    try:
+        report = json.loads(text)
+    except ValueError:
+        return {line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")}
+    return {row["paper_id"] for row in report.get("papers", []) if row.get("off_topic")}
+
+
+def iter_index_chunks(db_path=FTS_DB_PATH, batch_size=1000):
+    """Stream chunk rows from the keyword index a batch at a time instead of loading the multi-GB JSON."""
+    import sqlite3
+    from contextlib import closing
+    with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as con:
+        cursor = con.execute(f"SELECT {', '.join(FTS_COLUMNS)} FROM chunks ORDER BY id")
+        while rows := cursor.fetchmany(batch_size):
+            yield from (dict(zip(FTS_COLUMNS, row)) for row in rows)
+
+
+def local_embedder():
+    from chromadb.utils import embedding_functions
+    ef = embedding_functions.DefaultEmbeddingFunction()
+    return lambda texts: [list(map(float, vector)) for vector in ef(texts)]
+
+
+def embed_missing_from_index(skip_papers=(), db_path=FTS_DB_PATH, chroma_path=CHROMA_PATH,
+                             staging_path=STAGING_PATH, embed=None, batch_size=1000):
+    """Embed chunks that are in the keyword index but not in the live Chroma collection.
+
+    Vectors go to a separate staging database so the live collection, which the running app
+    holds in memory and writes to, is never written by a second process. Each batch is saved
+    as it finishes; rerunning skips everything already in the live or staging collection.
+    Merge into the live collection afterwards with --merge-staging while the app is stopped.
+    """
+    if EMBEDDING_PROVIDER != "local" and embed is None:
+        raise ValueError("--from-keyword-index embeds with the local model; set EMBEDDING_PROVIDER=local.")
+    embed = embed or local_embedder()
+    skip = set(skip_papers)
+    live = chromadb.PersistentClient(path=chroma_path).get_collection(COLLECTION_NAME, embedding_function=None)
+    staging = chromadb.PersistentClient(path=staging_path).get_or_create_collection(
+        COLLECTION_NAME, embedding_function=None, metadata={"description": "Staged vectors awaiting merge"})
+    done = set(live.get(include=[])["ids"]) | set(staging.get(include=[])["ids"])
+    print(f"🔍 {len(done):,} chunks already embedded (live + staging); skipping {len(skip):,} papers.", flush=True)
+
+    stored = skipped = 0
+    started = time.time()
+    batch = []
+
+    def flush_batch():
+        nonlocal stored
+        documents = [c["text"] for c in batch]
+        staging.upsert(ids=[c["chunk_id"] for c in batch], embeddings=embed(documents),
+                       documents=documents, metadatas=[chunk_metadata(c) for c in batch])
+        stored += len(batch)
+        rate = stored / max(time.time() - started, 1e-9)
+        print(f"   ✅ Staged {stored:,} chunks ({rate:.1f}/s).", flush=True)
+        batch.clear()
+
+    for chunk in iter_index_chunks(db_path):
+        if chunk["chunk_id"] in done:
+            continue
+        if chunk["paper_id"] in skip:
+            skipped += 1
+            continue
+        batch.append(chunk)
+        if len(batch) == batch_size:
+            flush_batch()
+    if batch:
+        flush_batch()
+    print(f"🎉 Staged {stored:,} new chunks in {time.time() - started:.0f}s; skipped {skipped:,} chunks "
+          f"from listed papers. Staging now holds {staging.count():,}. Run --merge-staging with the app stopped.",
+          flush=True)
+    return stored
+
+
+def merge_staging(chroma_path=CHROMA_PATH, staging_path=STAGING_PATH, batch_size=1000):
+    """Copy staged vectors into the live collection without re-embedding. Run while the app is stopped."""
+    live = chromadb.PersistentClient(path=chroma_path).get_collection(COLLECTION_NAME, embedding_function=None)
+    staging = chromadb.PersistentClient(path=staging_path).get_collection(COLLECTION_NAME, embedding_function=None)
+    total, before = staging.count(), live.count()
+    for offset in range(0, total, batch_size):
+        got = staging.get(limit=batch_size, offset=offset, include=["embeddings", "documents", "metadatas"])
+        live.upsert(ids=got["ids"], embeddings=got["embeddings"], documents=got["documents"],
+                    metadatas=got["metadatas"])
+        print(f"   ✅ Merged {min(offset + batch_size, total):,}/{total:,}", flush=True)
+    print(f"🎉 Live collection: {before:,} -> {live.count():,} chunks. The staging folder can now be deleted.",
+          flush=True)
+    return live.count() - before
+
+
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Populate the Chroma Vector Database.")
     parser.add_argument("--rebuild", action="store_true", help="Delete and recreate the Chroma collection.")
     parser.add_argument("--refresh", action="store_true", help="Re-embed and update all canonical chunks, including page provenance.")
+    parser.add_argument("--from-keyword-index", action="store_true",
+                        help="Embed chunks missing from Chroma, streaming them from the keyword index into a "
+                             "staging database (low memory; safe while the app runs).")
+    parser.add_argument("--skip-papers", help="With --from-keyword-index: a find_offtopic_papers JSON report or "
+                                              "a file with one paper ID per line to leave out.")
+    parser.add_argument("--merge-staging", action="store_true",
+                        help="Copy staged vectors into the live collection. Stop the app first.")
     args = parser.parse_args()
-    
+
     try:
-        populate_database(rebuild=args.rebuild, refresh=args.refresh)
+        if args.merge_staging:
+            merge_staging()
+        elif args.from_keyword_index:
+            embed_missing_from_index(load_skip_list(args.skip_papers))
+        else:
+            populate_database(rebuild=args.rebuild, refresh=args.refresh)
     except Exception as err:
         print(err)
         sys.exit(1)
