@@ -163,6 +163,28 @@ def build_parent_lookup(parents_path=PARENTS_JSON_PATH):
     with open(parents_path, "r", encoding="utf-8") as f:
         return json.load(f)
 
+
+def parents_from_chunks(chunks, known=()):
+    """Parents for chunks that carry their parent's text inline (`parent_text`).
+
+    Older corpora stored each parent inside its children instead of in paper_parents.json;
+    without this, keyword-search results could not be expanded to their parent passage.
+    Parents already in `known` are left alone.
+    """
+    parents = {}
+    for c in chunks:
+        pid, text = c.get("parent_id"), c.get("parent_text")
+        if not pid or not text or pid in known or pid in parents:
+            continue
+        parents[pid] = {
+            "paper_id": c.get("paper_id", ""), "title": c.get("title", ""), "authors": c.get("authors", ""),
+            "published": c.get("published", ""),
+            "published_int": c.get("published_int") or date_to_int(c.get("published", "")),
+            "total_pages": c.get("total_pages", 0), "pdf_url": c.get("pdf_url", ""),
+            "word_count": len(text.split()), "text": text,
+        }
+    return parents
+
 def build_index(chunks_path=CHUNKS_JSON_PATH, db_path=FTS_DB_PATH, rebuild=False):
     """
     Reads paper chunks and populates the SQLite FTS5 database in bulk.
@@ -190,7 +212,11 @@ def build_index(chunks_path=CHUNKS_JSON_PATH, db_path=FTS_DB_PATH, rebuild=False
     print(f"📖 Loading parent registry from {PARENTS_JSON_PATH}...")
     parent_lookup = build_parent_lookup(str(Path(chunks_path).parent / "paper_parents.json"))
     print(f"✅ Loaded {len(parent_lookup):,} parent entries.")
-    
+    inline_parents = parents_from_chunks(chunks, parent_lookup)
+    if inline_parents:
+        print(f"✅ Recovered {len(inline_parents):,} more parents from the chunks' inline parent text.")
+        parent_lookup.update(inline_parents)
+
     # Filter for new chunks if not rebuilding
     if not rebuild and existing_count > 0:
         cur.execute("SELECT chunk_id FROM chunks;")
