@@ -133,7 +133,29 @@ class RelevanceScoreTests(unittest.TestCase):
         self.assertEqual(reranker.cohere_client.rerank.call_args.kwargs["model"], "rerank-test")
         reranker.cohere_paused_until = 0.0
         reranker.cohere_client.rerank.side_effect = None
-        self.assertEqual(reranker.rerank("q", [{"id": "a", "text": "t"}])[0]["reranker_provider"], "cohere")
+        with patch.dict(os.environ, {"RERANK_CONFIRM_TOP": "0"}):
+            self.assertEqual(reranker.rerank("q", [{"id": "a", "text": "t"}])[0]["reranker_provider"], "cohere")
+        self.assertEqual(reranker.cohere_client.rerank.call_count, 2)
+
+    def test_local_model_confirms_only_cohere_shortlist(self):
+        reranker = make_reranker("cohere", 0.9)
+        # Cohere orders c, a, b, d; the garbled "c" scores high there but low locally.
+        reranker.cohere_client.rerank.return_value = SimpleNamespace(results=[
+            SimpleNamespace(index=i, relevance_score=s) for i, s in ((2, 0.66), (0, 0.6), (1, 0.5), (3, 0.1))])
+        seen = []
+        def predict(pairs, activation_fct):
+            seen.extend(text for _, text in pairs)
+            return [{"c": -9.0, "a": 3.0}[text] for _, text in pairs]
+        reranker.sentence_transformers_client = SimpleNamespace(predict=predict)
+        passages = [{"id": t, "text": t} for t in "abcd"]
+        with patch.dict(os.environ, {"RERANK_CONFIRM_TOP": "2"}):
+            result = reranker.rerank("q", passages)
+        self.assertEqual(seen, ["c", "a"], "Only Cohere's shortlist is scored locally.")
+        self.assertEqual([p["id"] for p in result], ["a", "c", "b", "d"])
+        self.assertEqual({p["reranker_provider"] for p in result}, {"sentence-transformers"})
+        self.assertGreater(result[0]["relevance_score"], 0.9)
+        self.assertLess(result[1]["relevance_score"], 0.01)
+        self.assertEqual([p["relevance_score"] for p in result[2:]], [0.0, 0.0])
 
     def test_live_sources_are_unscored_in_json_and_cli(self):
         _, sources = AcademicMCPClient().format_live_context([{

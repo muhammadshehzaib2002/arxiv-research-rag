@@ -108,6 +108,39 @@ class Reranker:
             else:
                 print("⚠️ flashrank package is not installed. Local reranking fallback disabled.")
 
+    def _cross_encoder_logits(self, query, passages):
+        predict = self.sentence_transformers_client.predict
+        # Explicitly request logits; model defaults may already apply sigmoid.
+        # Sentence Transformers renamed activation_fct to activation_fn.
+        activation_key = (
+            "activation_fn" if "activation_fn" in inspect.signature(predict).parameters
+            else "activation_fct"
+        )
+        return predict([(query, p["text"]) for p in passages], **{activation_key: lambda logits: logits})
+
+    def _confirm_locally(self, query, ordered):
+        """Score Cohere's shortlist with the local cross-encoder, whose relevance cutoff is calibrated.
+
+        Cohere orders all candidates quickly but scores garbled PDF text generously, so the local
+        model makes the relevance decision on the top RERANK_CONFIRM_TOP passages only. Passages
+        below the shortlist keep Cohere's order with no score. Returns None to keep Cohere's scores.
+        """
+        count = int(os.getenv("RERANK_CONFIRM_TOP", "6"))
+        if count <= 0 or getattr(self, "sentence_transformers_client", None) is None:
+            return None
+        shortlist, rest = ordered[:count], ordered[count:]
+        try:
+            scores = self._cross_encoder_logits(query, shortlist)
+        except Exception as e:
+            print(f"⚠️ Local confirmation failed: {e}. Using Cohere scores.")
+            return None
+        for passage, score in zip(shortlist, scores):
+            passage["score"] = float(score)
+        for passage in rest:
+            passage["score"] = None
+        return (self._with_relevance_scores(shortlist, "sentence-transformers")
+                + self._with_relevance_scores(rest, "sentence-transformers"))
+
     def rerank(self, query, passages):
         """
         Reranks a list of passages (dicts with 'id', 'text', 'metadata') relative to the query.
@@ -133,7 +166,8 @@ class Reranker:
                     passage = passages[idx]
                     passage["score"] = res.relevance_score
                     reranked.append(passage)
-                return self._with_relevance_scores(reranked, "cohere")
+                confirmed = self._confirm_locally(query, reranked)
+                return confirmed if confirmed is not None else self._with_relevance_scores(reranked, "cohere")
             except Exception as e:
                 if "429" in str(e) or "TooManyRequests" in type(e).__name__:
                     # Trial keys allow about 10 calls a minute; use the local model until then.
@@ -143,16 +177,8 @@ class Reranker:
         # If Sentence-Transformers Cross-Encoder is active
         if self.sentence_transformers_client:
             try:
-                pairs = [(query, p["text"]) for p in passages]
-                predict = self.sentence_transformers_client.predict
-                # Explicitly request logits; model defaults may already apply sigmoid.
-                # Sentence Transformers renamed activation_fct to activation_fn.
-                activation_key = (
-                    "activation_fn" if "activation_fn" in inspect.signature(predict).parameters
-                    else "activation_fct"
-                )
-                scores = predict(pairs, **{activation_key: lambda logits: logits})
-                
+                scores = self._cross_encoder_logits(query, passages)
+
                 # Assign scores to passages
                 for idx, score in enumerate(scores):
                     passages[idx]["score"] = float(score)
