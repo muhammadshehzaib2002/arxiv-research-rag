@@ -128,6 +128,8 @@ def _groq_model_generate(model, prompt, keys, on_token, json_mode, timeout_cap, 
             raise
         except Exception as exc:
             record_generation(name, error=exc)
+            if isinstance(exc, GroqHTTPError):
+                event("groq_rejected", model=name, status=exc.status, detail=str(exc)[:240])
             last_error = exc
             if emitted:
                 raise StreamInterruptedError("The answer stream was interrupted. Please try again.") from exc
