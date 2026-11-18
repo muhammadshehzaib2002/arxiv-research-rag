@@ -17,7 +17,7 @@ from rag_system.account_routes import router as account_router
 from rag_system import accounts
 from rag_system.observability import ObservabilityMiddleware, event, metrics_snapshot, record_failure
 from rag_system.generation import StreamInterruptedError
-from rag_system.privacy import redact
+from rag_system.privacy import privacy_summary, redact
 
 # Import RAG pipeline from query_rag
 from rag_system.query_rag import init_services, query_rag, warm_query_models
@@ -57,6 +57,12 @@ def get_health():
 @app.get("/api/metrics")
 def get_metrics():
     return metrics_snapshot()
+
+
+@app.get("/api/privacy")
+def get_privacy():
+    """Where questions go and how long data is kept, for the privacy notice."""
+    return privacy_summary()
 
 @app.on_event("startup")
 def startup_event():

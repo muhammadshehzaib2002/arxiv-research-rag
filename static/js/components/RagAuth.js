@@ -1,4 +1,4 @@
-import { signIn, signUp, fetchAccountData, deleteAccount } from "../services/api.js?v=20261119-privacy";
+import { signIn, signUp, fetchAccountData, deleteAccount } from "../services/api.js?v=20261119-notice";
 
 /**
  * Sign-in and sign-up dialog. `open()` resolves to the signed-in user, or null if closed.

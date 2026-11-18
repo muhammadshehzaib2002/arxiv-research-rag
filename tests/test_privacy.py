@@ -114,5 +114,44 @@ class BoundaryTests(unittest.TestCase):
                          ["my card is [REDACTED_CARD]", "Reach me at [REDACTED_PHONE]"])
 
 
+class PrivacyNoticeTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(security, "_buckets", OrderedDict()))
+
+    def notice(self, **env):
+        base = {"RAG_AUTH_MODE": "public", "RAG_API_TOKEN": "administrator-token",
+                "RAG_RATE_LIMIT_PER_MINUTE": "1000", "GEMINI_API_KEY": "", "COHERE_API_KEY": "",
+                "GROQ_API_KEY": "", "LLM_PROVIDER": "gemini", "EMBEDDING_PROVIDER": "gemini",
+                "RAG_CHAT_RETENTION_DAYS": "180", "SEMANTIC_CACHE_TTL_SECONDS": "3600", "RAG_REDACT_PII": "1"}
+        names = [f"GROQ_API_KEY{i}" for i in range(1, 10)]
+        with patch.dict(os.environ, {**base, **{name: "" for name in names}, **env}):
+            response = TestClient(app, base_url=BASE).get("/api/privacy")
+        self.assertEqual(response.status_code, 200, "Visitors can read the notice without the administrator token.")
+        return response.json()
+
+    def test_notice_lists_only_configured_providers(self):
+        info = self.notice(GEMINI_API_KEY="real-key", GROQ_API_KEY="groq-key", COHERE_API_KEY="cohere-key")
+        self.assertEqual(info["providers"], [
+            {"name": "Google Gemini", "purpose": "Writes answers; turns questions into search vectors."},
+            {"name": "Groq", "purpose": "Backup answer model when Gemini is busy."},
+            {"name": "Cohere", "purpose": "Ranks retrieved passages by relevance to the question."},
+            {"name": "arXiv and Semantic Scholar",
+             "purpose": "Searched with the question's topic words when the library has no good match."},
+        ])
+        self.assertEqual((info["redaction"], info["chat_retention_days"], info["session_days"],
+                          info["answer_cache_minutes"]), (True, 180, 30, 60))
+
+    def test_notice_follows_provider_order_and_settings(self):
+        info = self.notice(GEMINI_API_KEY="your_gemini_api_key_here", GROQ_API_KEY="groq-key",
+                           LLM_PROVIDER="groq", RAG_CHAT_RETENTION_DAYS="0", RAG_REDACT_PII="0")
+        self.assertEqual([provider["name"] for provider in info["providers"]], ["Groq", "arXiv and Semantic Scholar"],
+                         "A placeholder key is not a configured provider.")
+        self.assertEqual(info["providers"][0]["purpose"], "Writes answers.")
+        self.assertEqual((info["redaction"], info["chat_retention_days"]), (False, 0))
+        backup = self.notice(GEMINI_API_KEY="real-key", GROQ_API_KEY="groq-key", LLM_PROVIDER="groq",
+                             EMBEDDING_PROVIDER="local")
+        self.assertEqual(backup["providers"][0], {"name": "Google Gemini", "purpose": "Backup answer model."})
+
+
 if __name__ == "__main__":
     unittest.main()

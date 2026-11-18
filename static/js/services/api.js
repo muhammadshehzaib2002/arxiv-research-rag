@@ -210,6 +210,15 @@ export async function runEval() {
     return data;
 }
 
+/**
+ * Where questions are sent and how long data is kept, from the server's own configuration.
+ * @returns {Promise<Object>}
+ */
+export async function fetchPrivacy() {
+    const response = await apiFetch("/api/privacy");
+    return response.json();
+}
+
 /* ----------------------------------------------------
    Optional accounts and saved chat history
    ---------------------------------------------------- */

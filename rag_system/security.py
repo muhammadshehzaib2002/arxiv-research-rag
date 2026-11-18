@@ -19,7 +19,7 @@ def public_research_request(method, path):
     if method == "POST":
         return path in {"/api/query", "/api/query/stream", "/api/research/stream"}
     if method == "GET":
-        return (path in {"/api/papers", "/api/stats", "/api/graph/stats"}
+        return (path in {"/api/papers", "/api/stats", "/api/graph/stats", "/api/privacy"}
                 or path.startswith("/api/graph/paper/")
                 or path.startswith("/api/graph/author/"))
     return False

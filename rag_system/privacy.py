@@ -88,6 +88,43 @@ def redact(text):
     return text
 
 
+def _configured(name):
+    value = os.getenv(name, "").strip()
+    return bool(value) and not value.startswith("your_")
+
+
+def privacy_summary():
+    """What the privacy notice shows, built from this server's configuration so it stays true."""
+    from rag_system import accounts
+    from rag_system.generation import groq_keys
+
+    groq_first = os.getenv("LLM_PROVIDER", "gemini").strip().lower() == "groq" and bool(groq_keys())
+    providers = []
+    if _configured("GEMINI_API_KEY"):
+        uses = ["backup answer model" if groq_first else "writes answers"]
+        if os.getenv("EMBEDDING_PROVIDER", "gemini").strip().lower() != "local":
+            uses.append("turns questions into search vectors")
+        providers.append({"name": "Google Gemini", "purpose": "; ".join(uses).capitalize() + "."})
+    if groq_keys():
+        providers.append({"name": "Groq", "purpose": "Writes answers." if groq_first
+                          else "Backup answer model when Gemini is busy."})
+    if _configured("COHERE_API_KEY"):
+        providers.append({"name": "Cohere", "purpose": "Ranks retrieved passages by relevance to the question."})
+    providers.append({"name": "arXiv and Semantic Scholar",
+                      "purpose": "Searched with the question's topic words when the library has no good match."})
+    try:
+        cache_seconds = max(0.0, float(os.getenv("SEMANTIC_CACHE_TTL_SECONDS", "3600")))
+    except ValueError:
+        cache_seconds = 3600.0
+    return {
+        "redaction": enabled(),
+        "providers": providers,
+        "chat_retention_days": accounts.retention_days(),
+        "session_days": accounts.SESSION_SECONDS // 86400,
+        "answer_cache_minutes": round(cache_seconds / 60),
+    }
+
+
 def redact_value(value, depth=0):
     """Redact every string inside nested dicts and lists (used for log events)."""
     if isinstance(value, str):

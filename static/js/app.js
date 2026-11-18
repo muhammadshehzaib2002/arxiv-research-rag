@@ -1,15 +1,16 @@
 import {
     fetchPapers, fetchStats, queryRAG, researchRAG, fetchCurrentUser, signOut,
     listConversations, createConversation, fetchConversation, renameConversation, deleteConversation, saveTurn
-} from "./services/api.js?v=20261119-privacy";
+} from "./services/api.js?v=20261119-notice";
 import { showToast } from "./utils/helpers.js?v=20261119-ui";
 
 // Import Web Components to register them
-import "./components/RagSidebar.js?v=20261119-privacy";
-import "./components/RagChat.js?v=20261119-privacy";
+import "./components/RagSidebar.js?v=20261119-notice";
+import "./components/RagChat.js?v=20261119-notice";
 import "./components/RagSources.js?v=20261119-ui";
-import "./components/RagEvaluation.js?v=20261119-privacy";
-import "./components/RagAuth.js?v=20261119-privacy";
+import "./components/RagEvaluation.js?v=20261119-notice";
+import "./components/RagAuth.js?v=20261119-notice";
+import "./components/RagPrivacy.js?v=20261119-notice";
 
 document.addEventListener("DOMContentLoaded", () => {
     // Select Web Components
@@ -19,6 +20,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const sourcesPanel = document.querySelector("rag-sources");
     const chatHistory = [];
     let queryInFlight = false;
+
+    chat.addEventListener("open-privacy", () => document.querySelector("rag-privacy")?.open());
 
     const filtersToggle = document.querySelector("#toggle-filters-btn");
     function closeFilters() {

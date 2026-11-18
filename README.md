@@ -186,6 +186,51 @@ Deploying: this adds the `langgraph` dependency, so rebuild the image (`docker c
 
 ---
 
+### 6. Privacy & data
+
+The papers are public arXiv papers; the personal data is what visitors type and, for signed-in users, their saved chats. The web UI shows a short notice under the chat box, and its **Privacy & data** link opens the details below, filled from `GET /api/privacy` so the page matches the server's configuration.
+
+**Where questions go.** To answer, the server sends the question, recent messages from the chat and the matching paper passages to the configured providers: Google Gemini (answers and question embeddings), Groq (answers, first or as backup with `LLM_PROVIDER`), Cohere (reranking, when `COHERE_API_KEY` is set), and arXiv / Semantic Scholar (topic words only, for live search when the library has no good match).
+
+**Masking** (`rag_system/privacy.py`, `RAG_REDACT_PII=1`). Emails, phone numbers, card numbers, national ID numbers and API keys or passwords are replaced with markers such as `[REDACTED_EMAIL]`:
+
+| Where | When |
+|---|---|
+| Questions and chat history | On arrival, before the model providers, live search, the answer cache and the logs |
+| Final answers | Before the `result` event; the browser swaps the streamed text for this filtered answer |
+| Saved chats | Before they are written to `data/app.db` |
+| Log events | Every field of every `rag.events` line |
+
+Masking is pattern-based and can miss things, so the notice still asks people not to type personal details. Streamed text is shown before the final filtered answer replaces it.
+
+**What is kept, and for how long.**
+
+| Data | Kept | Setting |
+|---|---|---|
+| Saved chats and their messages | Until the user deletes them, or after this many days with no new message | `RAG_CHAT_RETENTION_DAYS` (180; `0` keeps them) |
+| Sign-in sessions | 30 days, then removed | `accounts.SESSION_SECONDS` |
+| Answer cache (masked questions and answers, shared by all visitors) | 60 minutes | `SEMANTIC_CACHE_TTL_SECONDS` |
+| Accounts (email, scrypt password hash) | Until the user deletes the account | |
+| Server logs (client addresses, request times, masked question text) | Until rotated (see below) | PM2 / Docker / Nginx log rotation |
+
+The server applies the chat and session limits at startup and every 6 hours (`accounts.purge_expired`). Deletions overwrite the removed rows (SQLite `secure_delete`). Backups of `data/app.db` should be kept no longer than the chat retention period.
+
+**Users' choices.** Anyone can chat without an account. Signed-in users can delete any saved chat, and the gear button next to **Sign out** opens **Account and data**: **Download my data** (`GET /api/auth/export`, the account and every saved chat as JSON) and **Delete my account** (`POST /api/auth/delete-account`, password required), which erases the account, its sessions and every chat and signs it out on all devices.
+
+**Log rotation.** The app writes logs to standard output; how long they are kept depends on the process manager. Docker Compose keeps at most 5 x 10 MB (`compose.yaml`). Under PM2, install the rotation module once:
+
+```bash
+pm2 install pm2-logrotate
+pm2 set pm2-logrotate:rotateInterval '0 0 * * *'   # rotate daily
+pm2 set pm2-logrotate:retain 30                    # keep 30 rotated files (about 30 days)
+pm2 set pm2-logrotate:max_size 50M                 # also rotate early if a file grows past 50 MB
+pm2 set pm2-logrotate:compress true
+```
+
+Nginx access logs also hold client addresses; most distributions rotate them with `logrotate` (`/etc/logrotate.d/nginx`, often 14 days).
+
+---
+
 ## Workflow Details
 
 1. **Download Phase**: The downloaders query the arXiv API, fetch matching papers, save their metadata to `data/papers_metadata.json`, and download the PDFs to `data/papers/`.
@@ -195,6 +240,7 @@ Deploying: this adds the `langgraph` dependency, so rebuild the image (`docker c
 
 ## Change Log & Execution History
 
+- [2026-11-19] Added a privacy notice. The chat box shows "Questions are sent to outside AI services. Don't include personal details." with a **Privacy & data** link that lists the configured providers and what each receives, what is masked, how long chats, sessions, cached answers and logs are kept, and how to download or delete your data. The details come from the new public `GET /api/privacy`, built from the server's settings. The README has a matching Privacy & data section with PM2 log rotation steps.
 - [2026-11-19] Added a data retention policy. Saved chats with no new message for `RAG_CHAT_RETENTION_DAYS` (default 180; `0` keeps them until the user deletes them) are deleted with their messages, and expired sign-in sessions are removed. The server applies the policy at startup and every 6 hours (`accounts.purge_expired`) and logs a `retention_purge` event when it removes anything. Docker Compose now caps container logs at 5 x 10 MB; PM2 deployments need `pm2-logrotate` (see Privacy & data).
 - [2026-11-19] Signed-in users can download their data and delete their account. The gear button next to "Sign out" opens an account dialog: "Download my data" saves the account and every saved chat as JSON (`GET /api/auth/export`), and "Delete my account" asks for the password again (`POST /api/auth/delete-account`) before erasing the user with their sessions, chats and messages, signing them out on every device. Deleted rows are overwritten (SQLite `secure_delete`), and password guesses on this route share sign-in's limit of 10 per minute.
 - [2026-11-19] Added personal-data redaction (`rag_system/privacy.py`). Emails, phone numbers, card numbers (Luhn-checked), national ID numbers (Pakistan CNIC, US SSN) and API keys or passwords are masked as `[REDACTED_EMAIL]`, `[REDACTED_SECRET]` and so on: in questions and chat history before they reach Gemini, Groq, live arXiv/Semantic Scholar search, the semantic cache and the logs; in final answers (the browser replaces the streamed text with the filtered answer); in saved chats; and in every log event. Patterns are narrow so arXiv IDs, DOIs, years and lists of model sizes are left alone. `RAG_REDACT_PII=0` turns it off.

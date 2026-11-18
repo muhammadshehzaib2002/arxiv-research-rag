@@ -69,6 +69,7 @@ class RagChat extends HTMLElement {
                     <div class="composer-hint">
                         <span id="deep-research-hint" class="mode-hint">Deep research plans sub-questions, compares papers, finds research gaps and checks citations. Takes about a minute.</span>
                         <span class="disclaimer">Answers can be wrong. Check them against the cited sources.</span>
+                        <span class="privacy-note">Questions are sent to outside AI services. Don't include personal details. <button type="button" class="link-btn privacy-link">Privacy &amp; data</button></span>
                     </div>
                 </form>
                 <div class="suggestions" role="group" aria-label="Example questions">
@@ -105,6 +106,10 @@ class RagChat extends HTMLElement {
                 autoGrow();
                 chatInput.focus();
             });
+        });
+
+        this.querySelector(".privacy-link").addEventListener("click", () => {
+            this.dispatchEvent(new CustomEvent("open-privacy", { bubbles: true }));
         });
 
         // Submit query event

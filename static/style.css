@@ -151,6 +151,15 @@ body {
 .account-section h3 { font-size: 14px; font-weight: 600; color: var(--text); }
 .account-section p { font-size: 13px; }
 .account-danger h3 { color: var(--danger); }
+
+/* Privacy & data notice */
+.privacy-dialog { width: min(520px, calc(100vw - 32px)); }
+.privacy-body { position: relative; display: flex; flex-direction: column; gap: 14px; }
+.privacy-content { display: flex; flex-direction: column; gap: 14px; }
+.privacy-content[hidden] { display: none; }
+.privacy-content ul { display: flex; flex-direction: column; gap: 6px; padding-left: 18px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.privacy-content strong { color: var(--text); font-weight: 600; }
+.privacy-note .link-btn { font-size: inherit; }
 [hidden] { display: none !important; }
 
 /* ----------------------------------------------------
