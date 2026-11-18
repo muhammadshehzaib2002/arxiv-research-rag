@@ -182,6 +182,43 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(evil.status_code, 403)
         self.assertEqual(client.get("/api/auth/me").json()["user"]["email"], "ada@example.com")
 
+    def test_retention_removes_old_chats_and_expired_sessions(self):
+        client = self.client("ada@example.com")
+        old = client.post("/api/conversations", json={"title": "Old"}).json()["id"]
+        client.post(f"/api/conversations/{old}/turns", json={"question": "q", "answer": "a"})
+        recent = client.post("/api/conversations", json={"title": "Recent"}).json()["id"]
+        stale_session = accounts.create_session(1)
+        day = 86400
+        with closing(sqlite3.connect(self.database)) as database, database:
+            database.execute("UPDATE conversations SET updated_at = updated_at - ? WHERE id = ?", (181 * day, old))
+            database.execute("UPDATE conversations SET updated_at = updated_at - ? WHERE id = ?", (179 * day, recent))
+            database.execute("UPDATE sessions SET expires_at = 0 WHERE token_hash = ?",
+                             (accounts._token_hash(stale_session),))
+
+        with patch.dict(os.environ, {"RAG_CHAT_RETENTION_DAYS": "0"}):
+            self.assertEqual(accounts.purge_expired(), {"sessions": 1, "conversations": 0},
+                             "0 keeps chats until the user deletes them.")
+        self.assertEqual(accounts.purge_expired(), {"sessions": 0, "conversations": 1})
+        titles = [item["title"] for item in client.get("/api/conversations").json()["conversations"]]
+        self.assertEqual(titles, ["Recent"])
+        with closing(sqlite3.connect(self.database)) as database:
+            self.assertEqual(database.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 0)
+        self.assertEqual(client.get("/api/auth/me").json()["user"]["email"], "ada@example.com",
+                         "Live sessions are kept.")
+        with patch.dict(os.environ, {"RAG_CHAT_RETENTION_DAYS": "30"}):
+            self.assertEqual(accounts.retention_days(), 30)
+        with patch.dict(os.environ, {"RAG_CHAT_RETENTION_DAYS": "soon"}):
+            self.assertEqual(accounts.retention_days(), accounts.DEFAULT_RETENTION_DAYS)
+
+    def test_retention_runs_when_the_server_starts(self):
+        calls = []
+        with patch.object(accounts, "purge_expired", lambda: calls.append(1) or {"sessions": 0, "conversations": 0}), \
+                patch("rag_system.app.init_services", return_value=None), \
+                patch.dict(os.environ, {"RAG_WARM_QUERY_MODELS": "0"}), \
+                TestClient(app, base_url=BASE) as client:
+            client.get("/api/health")
+        self.assertEqual(calls, [1])
+
     def test_long_reports_can_be_saved_but_other_bodies_stay_small(self):
         client = self.client("ada@example.com")
         chat = client.post("/api/conversations", json={"title": "Report"}).json()["id"]

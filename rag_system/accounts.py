@@ -19,6 +19,7 @@ SESSION_COOKIE = "rag_session"
 SESSION_SECONDS = 30 * 24 * 3600
 MAX_CONVERSATIONS_PER_USER = 1000
 MAX_MESSAGES_PER_CONVERSATION = 400
+DEFAULT_RETENTION_DAYS = 180
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2 ** 14, 8, 1
 
@@ -197,6 +198,27 @@ def delete_account(user_id, password):
         db.execute("PRAGMA secure_delete = ON")
         db.execute("DELETE FROM users WHERE id = ?", (user_id,))
     return True
+
+
+def retention_days():
+    """Days a saved chat is kept after its last message; 0 keeps chats until the user deletes them."""
+    try:
+        return max(0, int(os.getenv("RAG_CHAT_RETENTION_DAYS", str(DEFAULT_RETENTION_DAYS))))
+    except ValueError:
+        return DEFAULT_RETENTION_DAYS
+
+
+def purge_expired(now=None):
+    """Apply the retention policy: delete expired sign-in sessions and chats with no activity
+    for longer than `retention_days()`. Returns how many of each were removed."""
+    now = time.time() if now is None else now
+    days = retention_days()
+    with _connect() as db:
+        db.execute("PRAGMA secure_delete = ON")
+        sessions = db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,)).rowcount
+        conversations = (db.execute("DELETE FROM conversations WHERE updated_at < ?",
+                                    (now - days * 86400,)).rowcount if days else 0)
+    return {"sessions": sessions, "conversations": conversations}
 
 
 def export_account(user_id):

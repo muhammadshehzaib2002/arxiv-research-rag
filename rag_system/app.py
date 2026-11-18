@@ -14,7 +14,8 @@ from pydantic import BaseModel, Field, field_validator
 from typing import Optional, Literal
 from rag_system.security import guard_api
 from rag_system.account_routes import router as account_router
-from rag_system.observability import ObservabilityMiddleware, metrics_snapshot
+from rag_system import accounts
+from rag_system.observability import ObservabilityMiddleware, event, metrics_snapshot, record_failure
 from rag_system.generation import StreamInterruptedError
 from rag_system.privacy import redact
 
@@ -81,6 +82,33 @@ def startup_event():
             print("✅ BM25 sparse search index initialized on startup.")
         except Exception as e:
             print(f"❌ Failed to initialize BM25 sparse search index: {e}")
+
+RETENTION_INTERVAL_SECONDS = 6 * 3600
+
+
+async def _retention_loop():
+    """Apply the data retention policy now and every few hours while the server runs."""
+    while True:
+        try:
+            removed = await asyncio.to_thread(accounts.purge_expired)
+            if any(removed.values()):
+                event("retention_purge", retention_days=accounts.retention_days(), **removed)
+        except Exception as exc:
+            record_failure("retention_purge", type(exc).__name__)
+        await asyncio.sleep(RETENTION_INTERVAL_SECONDS)
+
+
+@app.on_event("startup")
+async def start_retention():
+    app.state.retention_task = asyncio.create_task(_retention_loop())
+
+
+@app.on_event("shutdown")
+async def stop_retention():
+    task = getattr(app.state, "retention_task", None)
+    if task is not None:
+        task.cancel()
+
 
 class ChatMessage(BaseModel):
     role: Literal["user", "human", "assistant", "ai", "model"]
