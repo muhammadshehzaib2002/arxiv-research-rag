@@ -10,6 +10,8 @@ import uuid
 from collections import Counter, deque
 from contextvars import ContextVar
 
+from rag_system.privacy import redact_value
+
 request_id = ContextVar("request_id", default=None)
 logger = logging.getLogger("rag.events")
 if not logger.handlers:
@@ -26,8 +28,9 @@ _latencies = deque(maxlen=1000)
 
 
 def event(name, **fields):
+    # Fields can carry provider error text that echoes a prompt; logs never keep personal data.
     logger.info(json.dumps({"timestamp": time.time(), "request_id": request_id.get(),
-                            "event": name, **fields}, allow_nan=False))
+                            "event": name, **redact_value(fields)}, allow_nan=False))
 
 
 def record_failure(stage, error_type):

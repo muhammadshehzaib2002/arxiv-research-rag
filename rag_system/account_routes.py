@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from rag_system import accounts
+from rag_system.privacy import redact, redact_value
 
 router = APIRouter(prefix="/api")
 ConversationId = Path(pattern=r"^[0-9a-f]{32}$")
@@ -56,12 +57,18 @@ class Turn(BaseModel):
     verification: Optional[dict[str, Any]] = None
     deep_research: bool = False
 
+    @field_validator("question", "answer")
+    @classmethod
+    def private_text(cls, value):
+        # The browser keeps what the visitor typed; the database keeps only the masked copy.
+        return redact(value)
+
     @field_validator("verification")
     @classmethod
     def bounded_verification(cls, value):
         if value is not None and len(json.dumps(value)) > 30_000:
             raise ValueError("Verification result is too large to save.")
-        return value
+        return redact_value(value)
 
 
 def _raise(error):

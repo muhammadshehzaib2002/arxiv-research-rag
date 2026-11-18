@@ -16,6 +16,7 @@ from rag_system.security import guard_api
 from rag_system.account_routes import router as account_router
 from rag_system.observability import ObservabilityMiddleware, metrics_snapshot
 from rag_system.generation import StreamInterruptedError
+from rag_system.privacy import redact
 
 # Import RAG pipeline from query_rag
 from rag_system.query_rag import init_services, query_rag, warm_query_models
@@ -85,6 +86,12 @@ class ChatMessage(BaseModel):
     role: Literal["user", "human", "assistant", "ai", "model"]
     content: str = Field(max_length=4000)
 
+    @field_validator("content")
+    @classmethod
+    def private_content(cls, value):
+        # Earlier turns go to the LLM providers too, so they are masked like the question.
+        return redact(value)
+
 
 class ResearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=4000)
@@ -99,7 +106,8 @@ class ResearchRequest(BaseModel):
     def nonblank_query(cls, value):
         if not value.strip():
             raise ValueError("Question cannot be blank.")
-        return value
+        # Masked before it reaches the LLM providers, live paper search, the cache and the logs.
+        return redact(value)
 
     def history_dicts(self):
         return [message.model_dump() for message in self.chat_history] if self.chat_history else None
@@ -189,7 +197,7 @@ async def post_query(req: QueryRequest):
         # Enforce the actual deadline even when wait_for returns a result.
         if time.monotonic() >= deadline:
             raise HTTPException(status_code=504, detail="Research query took too long. Please try a more specific question.")
-        return to_jsonable({"answer": answer, "sources": sources})
+        return to_jsonable({"answer": redact(answer), "sources": sources})
     except asyncio.TimeoutError:
         raise HTTPException(status_code=504, detail="Research query took too long. Please try a more specific question.")
     except Exception as e:
@@ -244,6 +252,9 @@ async def _relay(slots, deadline, run, failure_message, too_long_message):
         slots.release()
         try:
             result = future.result()
+            # Output filter: the browser replaces the streamed text with this final answer.
+            if isinstance(result.get("answer"), str):
+                result = {**result, "answer": redact(result["answer"])}
             if not stopped.is_set():
                 queue.put_nowait({"type": "result", **result})
         except Exception:
