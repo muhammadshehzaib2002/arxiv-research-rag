@@ -58,6 +58,24 @@ class OperationsTests(unittest.TestCase):
         self.assertEqual(models["groq/groq-model"]["failures"], 1)
         self.assertEqual(models["groq/groq-model"]["total_tokens"], 10)
 
+    def test_groq_tries_its_next_model_when_every_key_is_rate_limited(self):
+        gemini = Mock()
+        calls = []
+        def post(url, json=None, headers=None, **kwargs):
+            calls.append((json["model"], headers["Authorization"]))
+            if json["model"] == "big":
+                return self.GroqResponse(429, {"error": "TPM limit"})
+            return self.GroqResponse(body={"choices": [{"message": {"content": "from small"}}]})
+        with patch.object(generation, "groq_keys", return_value=["k1", "k2"]), \
+                patch.object(generation, "_groq_turn", iter([1])), \
+                patch.object(generation.genai, "GenerativeModel", return_value=gemini), \
+                patch.object(generation.requests, "post", side_effect=post), \
+                patch.dict(os.environ, {"LLM_PROVIDER": "groq", "GROQ_MODEL": "big",
+                                        "GROQ_FALLBACK_MODELS": "small, big"}):
+            self.assertEqual(generation.generate_content("prompt").text, "from small")
+        self.assertEqual(calls, [("big", "Bearer k2"), ("big", "Bearer k1"), ("small", "Bearer k2")])
+        gemini.generate_content.assert_not_called()
+
     def test_groq_fallback_streams_tokens(self):
         gemini = Mock()
         gemini.generate_content.side_effect = RuntimeError("503 unavailable")

@@ -80,19 +80,36 @@ def _groq_request(key, body, on_token, timeout):
         return "".join(parts), usage
 
 
+def groq_models():
+    """GROQ_MODEL, then GROQ_FALLBACK_MODELS; each Groq model has its own per-minute token limit."""
+    primary = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
+    extra = os.getenv("GROQ_FALLBACK_MODELS", "openai/gpt-oss-20b").split(",")
+    return list(dict.fromkeys([primary] + [name.strip() for name in extra if name.strip()]))
+
+
 def groq_generate(prompt, keys, on_token=None, json_mode=False, timeout_cap=GEMINI_TIMEOUT_SECONDS,
                   fallback=True):
-    """Ask Groq, starting from a rotating key and moving on when a key is limited or rejected."""
-    model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
+    """Ask Groq, rotating keys; when every key is limited on one model, try the next Groq model."""
+    start = next(_groq_turn) % len(keys)
+    last_error = None
+    for model in groq_models():
+        result, last_error = _groq_model_generate(model, prompt, keys[start:] + keys[:start], on_token,
+                                                  json_mode, timeout_cap, fallback)
+        if result is not None:
+            return result
+    raise last_error
+
+
+def _groq_model_generate(model, prompt, keys, on_token, json_mode, timeout_cap, fallback):
+    """Returns (result, None), or (None, error) when every key was limited or rejected."""
     name = f"groq/{model}"
     body = {"model": model, "messages": [{"role": "user", "content": prompt}]}
     if json_mode:
         body["response_format"] = {"type": "json_object"}
     if on_token is not None:
         body["stream"] = True
-    start = next(_groq_turn) % len(keys)
     last_error = None
-    for key in keys[start:] + keys[:start]:
+    for key in keys:
         emitted = []
         def track(piece):
             emitted.append(piece)
@@ -106,7 +123,7 @@ def groq_generate(prompt, keys, on_token=None, json_mode=False, timeout_cap=GEMI
             record_generation(name, response=result)
             if fallback:
                 event("generation_fallback_succeeded", model=name)
-            return result
+            return result, None
         except QueryDeadlineExceeded:
             raise
         except Exception as exc:
@@ -117,7 +134,7 @@ def groq_generate(prompt, keys, on_token=None, json_mode=False, timeout_cap=GEMI
             key_problem = isinstance(exc, GroqHTTPError) and exc.status in (401, 403)
             if not (key_problem or retryable(exc) or isinstance(exc, requests.RequestException)):
                 raise
-    raise last_error
+    return None, last_error
 
 
 def _wants_json(kwargs):

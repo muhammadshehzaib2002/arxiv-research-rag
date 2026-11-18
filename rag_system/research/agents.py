@@ -82,8 +82,8 @@ def _numbered(items):
     return "\n".join(f"{i}. {item}" for i, item in enumerate(items, 1))
 
 
-def _notes(value):
-    return json.dumps(value, ensure_ascii=False, indent=1)[:MAX_CONTEXT_CHARS // 3] if value else "None"
+def _notes(value, limit=MAX_CONTEXT_CHARS // 6):
+    return json.dumps(value, ensure_ascii=False, indent=1)[:limit] if value else "None"
 
 
 def _clean_cited(items, source_count):
@@ -289,6 +289,12 @@ def write(state: ResearchState, config: RunnableConfig):
     ctx.status("writing_report")
     coverage = [f"{c['sub_question']} — {c['sources']} source(s)" if c["sources"]
                 else f"{c['sub_question']} — no evidence found" for c in state.get("coverage", [])]
+    # Notes and evidence share one budget: free LLM tiers reject a single request over ~8k tokens.
+    notes = (f"Analysis notes:\n{_notes(state.get('analysis'))}\n\n"
+             f"Comparison notes:\n{_notes(state.get('comparison'))}\n\n"
+             f"Research gap notes:\n{_notes(state.get('gaps'))}")
+    evidence = fit_blocks([evidence_block(s) for s in state["sources"]],
+                          max_chars=MAX_CONTEXT_CHARS - len(notes))
     with ctx.tracer.step("writer") as record:
         report = text_call("writer", (
             "You are the report-writing agent of an academic research assistant. Write a research report that "
@@ -301,10 +307,7 @@ def write(state: ResearchState, config: RunnableConfig):
             "## Summary, ## Papers and methods, ## Comparison, ## Research gaps, ## Future directions.\n"
             "5. Stay under about 600 words.\n\n"
             f"Research request: {state['standalone']}\n\nSub-questions searched:\n{_numbered(coverage)}\n\n"
-            f"Analysis notes:\n{_notes(state.get('analysis'))}\n\n"
-            f"Comparison notes:\n{_notes(state.get('comparison'))}\n\n"
-            f"Research gap notes:\n{_notes(state.get('gaps'))}\n\n"
-            f"Evidence:\n{_evidence(state)}\n\nReport:"
+            f"{notes}\n\nEvidence:\n{evidence}\n\nReport:"
         ), ctx.budget, on_token=ctx.on_token)
         record["characters"] = len(report)
     return {"report": report}

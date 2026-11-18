@@ -154,6 +154,26 @@ class ResearchRunTests(unittest.TestCase):
         analyst = next(r for r in result["trace"] if r["agent"] == "analyst")
         self.assertEqual((analyst["papers"], analyst["dropped_without_evidence"]), (1, 1))
 
+    def test_writer_notes_and_evidence_share_one_context_budget(self):
+        long = "x" * 40000
+        llm = default_llm(analysis=json.dumps({"papers": [
+            {"source_ids": [1], "title": "Paper A", "problem": long, "method": long}]}),
+            comparison=json.dumps({"points": [{"dimension": "d", "summary": long, "source_ids": [1, 2]}]}),
+            research_gap=json.dumps({"gaps": [{"gap": long, "evidence": "e", "source_ids": [1],
+                                               "suggested_direction": "s"}]}))
+        prompts = []
+        def generate(prompt, **kwargs):
+            prompts.append(prompt)
+            return llm(prompt, **kwargs)
+        retrieve = lambda c, q, **k: query_rag.RetrievalResult(
+            "ok", [source(q[:5], long), source(q[-5:], long)], [], None)
+        result, _, _ = self.run_research(generate, retrieve=retrieve)
+        writer = next(p for p in prompts if "You are the report-writing agent" in p)
+        instructions = 1500  # The writer's fixed rules and the question.
+        self.assertLess(len(writer), harness.MAX_CONTEXT_CHARS + instructions)
+        self.assertIn("Source [1]", writer)
+        self.assertEqual(result["answer"], REPORT)
+
     def test_analyst_comparator_and_gap_finder_run_at_the_same_time(self):
         llm, together = default_llm(), threading.Barrier(3, timeout=5)
         markers = ("You are the analysis agent", "You are the comparison agent", "You are the research-gap agent")
