@@ -113,7 +113,7 @@ class QueryPreparationTests(unittest.TestCase):
         encoder, client = Mock(), Mock()
         with tempfile.TemporaryDirectory() as folder, patch.object(
             embeddings, "_local_embedding_function", None
-        ), patch("chromadb.utils.embedding_functions.DefaultEmbeddingFunction", return_value=encoder) as create, patch.object(
+        ), patch.object(embeddings, "PersistentDefaultEmbeddingFunction", return_value=encoder) as create, patch.object(
             query_rag, "EMBEDDING_PROVIDER", "local"
         ), patch.object(semantic_cache, "EMBEDDING_PROVIDER", "local"), patch.object(
             query_rag, "GEMINI_API_KEY", "test-key"
