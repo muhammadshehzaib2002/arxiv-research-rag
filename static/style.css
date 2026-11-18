@@ -131,6 +131,21 @@ body {
 .access-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
 .access-dialog-actions .btn { width: auto; justify-content: center; }
 
+/* Sign-in dialog */
+.auth-dialog { width: min(400px, calc(100vw - 32px)); padding: 32px 28px 24px; }
+.auth-dialog form { position: relative; gap: 14px; }
+.auth-dialog h2 { text-align: center; font-size: 26px; }
+.auth-lead { text-align: center; font-size: 13.5px; margin-top: -6px; }
+.auth-field { display: flex; flex-direction: column; gap: 6px; }
+.auth-hint { font-size: 12px; color: var(--muted); }
+.form-error { padding: 9px 12px; border-radius: 8px; background: var(--danger-soft); color: var(--danger) !important; font-size: 13px; }
+.auth-submit { justify-content: center; padding: 11px 16px; margin-top: 4px; }
+.auth-switch { text-align: center; font-size: 13px; }
+.link-btn { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-weight: 500; cursor: pointer; }
+.link-btn:hover { color: var(--accent-hover); text-decoration: underline; text-underline-offset: 3px; }
+.auth-close { position: absolute; top: -20px; right: -14px; }
+[hidden] { display: none !important; }
+
 /* ----------------------------------------------------
    App layout
    ---------------------------------------------------- */
@@ -255,7 +270,7 @@ body {
 .sidebar-content {
     flex: 1;
     min-height: 0;
-    padding: 8px 20px 20px;
+    padding: 4px 10px 16px;
     display: flex;
     flex-direction: column;
     gap: 14px;
@@ -266,11 +281,162 @@ body {
     font-size: 12px;
     font-weight: 500;
     color: var(--muted);
-    padding-top: 10px;
-    border-top: 1px solid var(--border);
+    padding: 0 10px;
 }
 
+/* Search filters fold away so saved chats get the room. */
+.sidebar-filters summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    border-radius: 8px;
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+}
+.sidebar-filters summary::-webkit-details-marker { display: none; }
+.sidebar-filters summary:hover { background: var(--surface-3); color: var(--text); }
+.summary-chevron { margin-left: auto; display: flex; transition: transform 0.15s ease; }
+.summary-chevron svg { width: 14px; height: 14px; }
+.sidebar-filters[open] .summary-chevron { transform: rotate(90deg); }
+.filters-active-dot { display: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.sidebar-filters.has-filters .filters-active-dot { display: inline-block; }
+.sidebar-filters .filter-card { padding: 10px 10px 4px; }
+
 .filter-card { display: flex; flex-direction: column; gap: 14px; }
+
+/* Saved chats */
+.recents { display: flex; flex-direction: column; gap: 4px; min-height: 0; }
+.recents .sidebar-section-label { margin: 6px 0 2px; }
+.recent-list { list-style: none; display: flex; flex-direction: column; gap: 1px; }
+
+.recent-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    border-radius: 8px;
+}
+.recent-item:hover, .recent-item:focus-within { background: var(--surface-3); }
+.recent-item.active { background: var(--surface-3); }
+
+.recent-open {
+    flex: 1;
+    min-width: 0;
+    padding: 7px 10px;
+    border: 0;
+    background: transparent;
+    color: var(--text-2);
+    font-family: inherit;
+    font-size: 13.5px;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    border-radius: 8px;
+}
+.recent-item.active .recent-open { color: var(--text); font-weight: 500; }
+.recent-item.editing .recent-open,
+.recent-item.editing .recent-actions { display: none; }
+
+.recent-actions { display: none; gap: 0; padding-right: 4px; }
+.recent-item:hover .recent-actions,
+.recent-item:focus-within .recent-actions { display: flex; }
+@media (hover: none) { .recent-item.active .recent-actions { display: flex; } }
+
+.recent-action {
+    width: 26px;
+    height: 26px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+.recent-action svg { width: 14px; height: 14px; }
+.recent-action:hover { color: var(--text); background: var(--surface-2); }
+.recent-action[data-action="delete"]:hover { color: var(--danger); }
+
+.recent-rename {
+    flex: 1;
+    min-width: 0;
+    margin: 2px;
+    padding: 5px 8px;
+    border: 1px solid var(--accent);
+    border-radius: 7px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 13.5px;
+    outline: none;
+}
+
+.recents-note { padding: 4px 10px; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+.recents-note p { margin-bottom: 10px; }
+.recents-note .btn { width: 100%; padding: 8px 12px; font-size: 13px; }
+
+/* Account */
+.account { margin-top: 6px; }
+.account-btn,
+.account-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 6px 8px;
+    margin: 0 -8px;
+    width: calc(100% + 16px);
+    border-radius: 9px;
+}
+.account-btn {
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 500;
+    cursor: pointer;
+    text-align: left;
+}
+.account-btn:hover { background: var(--surface-3); }
+
+.avatar {
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--text-2);
+    color: var(--bg);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12.5px;
+    font-weight: 600;
+}
+.avatar-empty { background: var(--surface-3); border: 1px dashed var(--border-strong); }
+.account-email { flex: 1; min-width: 0; font-size: 13px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.icon-btn {
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+.icon-btn svg { width: 16px; height: 16px; }
+.icon-btn:hover { background: var(--surface-3); color: var(--text); }
+
+.corpus-line { display: flex; align-items: center; gap: 8px; }
 
 .control-group label {
     display: block;
@@ -345,7 +511,6 @@ input[type="range"] {
 .stat-value { color: var(--text-2); font-variant-numeric: tabular-nums; }
 .stat-sep { color: var(--faint); }
 
-.footer-badge { display: flex; align-items: center; gap: 8px; }
 .indicator { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
 .indicator.green { background-color: var(--success); }
 

@@ -14,7 +14,7 @@
     <script src="https://unpkg.com/lucide@latest"></script>
     <!-- Custom Style -->
     <link rel="stylesheet" href="/static/vendor/katex.min.css?v=0.19.1">
-    <link rel="stylesheet" href="/static/style.css?v=20261119-ui">
+    <link rel="stylesheet" href="/static/style.css?v=20261119-accounts">
 </head>
 <body>
     <div class="app-container">
@@ -32,9 +32,12 @@
 
         <!-- Slide-out Citations Web Component -->
         <rag-sources class="sources-panel" id="sources-panel"></rag-sources>
+
+        <!-- Optional sign-in for saved chat history -->
+        <rag-auth></rag-auth>
     </div>
 
     <!-- Main Logic - ES Modules Entrypoint -->
-    <script type="module" src="/static/js/app.js?v=20261119-ui"></script>
+    <script type="module" src="/static/js/app.js?v=20261119-accounts"></script>
 </body>
 </html>

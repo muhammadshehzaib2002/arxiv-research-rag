@@ -26,6 +26,7 @@ globalThis.fetch = async (url, options) => {
     requests.push(url);
     if (url === "/api/papers") return Response.json([{ paper_id: "paper-a", title: "Paper A" }]);
     if (url === "/api/stats") return Response.json({ papers: 2, chunks: 3 });
+    if (url === "/api/auth/me") return Response.json({ user: null });
     assert.equal(url, "/api/query/stream", "The hidden evaluation view must not fetch protected endpoints.");
     const payload = JSON.parse(options.body);
     queryRequests.push(payload);
@@ -62,7 +63,7 @@ const expectedErrors = [];
 console.log = () => {};
 console.error = (...args) => expectedErrors.push(args);
 try {
-    const componentNames = ["RagSidebar", "RagChat", "RagSources", "RagEvaluation"];
+    const componentNames = ["RagSidebar", "RagChat", "RagSources", "RagEvaluation", "RagAuth"];
     for (const name of componentNames) {
         let source = await readFile(new URL(`../static/js/components/${name}.js`, import.meta.url), "utf8");
         source = source.replace(/"\.\.\/utils\/helpers\.js[^\"]*"/g, JSON.stringify(helpersUrl))
@@ -78,7 +79,8 @@ try {
     await import(moduleUrl(app));
     document.dispatchEvent(new window.Event("DOMContentLoaded"));
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(requests, ["/api/papers", "/api/stats"]);
+    assert.deepEqual([...requests].sort(), ["/api/auth/me", "/api/papers", "/api/stats"],
+        "Startup checks the optional sign-in but fetches no protected endpoints.");
     const chat = document.querySelector("rag-chat");
     const panel = document.querySelector("rag-sources");
     const toggle = chat.querySelector("#toggle-sources-btn");

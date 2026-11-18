@@ -154,10 +154,32 @@ class RagChat extends HTMLElement {
             wrapper.remove();
         }
         this.classList.add("is-empty");
+        this.setTitle(null);
         this.resetInput();
         this.updateSourceBadgeCount(0);
         this.setSourcesExpanded(false);
         this.querySelector("#chat-input").focus();
+    }
+
+    /** Show a chat's title in the header; null restores the default. */
+    setTitle(title) {
+        this.querySelector(".chat-title-info h2").textContent = title || "Research chat";
+    }
+
+    /** Replace the feed with a saved conversation's messages. */
+    showConversation(conversation) {
+        this.reset();
+        this.setTitle(conversation.title);
+        for (const message of conversation.messages || []) {
+            if (message.role === "user") {
+                this.appendMessage(message.content, "user");
+            } else {
+                const wrapper = this.appendMessage(message.content, "ai", message.sources || []);
+                if (message.verification) this.appendVerification(wrapper, message.verification);
+            }
+        }
+        if (conversation.messages?.length) this.classList.remove("is-empty");
+        this.scrollToBottom();
     }
 
     setBusy(busy) {

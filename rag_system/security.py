@@ -5,6 +5,7 @@ import os
 import threading
 import time
 from collections import OrderedDict, deque
+from urllib.parse import urlsplit
 
 from starlette.responses import JSONResponse
 
@@ -22,6 +23,20 @@ def public_research_request(method, path):
                 or path.startswith("/api/graph/paper/")
                 or path.startswith("/api/graph/author/"))
     return False
+
+
+def account_request(path):
+    """Sign-in and chat-history routes check the visitor's own session, not the administrator token."""
+    path = path.rstrip("/")
+    return path.startswith("/api/auth/") or path == "/api/conversations" or path.startswith("/api/conversations/")
+
+
+def cross_site(request):
+    """Browsers send cookies with some cross-site requests; refuse those that change account data."""
+    if request.headers.get("sec-fetch-site", "") in {"cross-site", "same-site"}:
+        return True
+    origin = request.headers.get("origin")
+    return bool(origin) and urlsplit(origin).netloc.lower() != request.headers.get("host", "").lower()
 
 
 def research_rate_limit():
@@ -59,7 +74,17 @@ async def guard_api(request, call_next):
         return JSONResponse({"detail": "Request limit reached. Try again later."}, 429, headers={"Retry-After": "60"})
     token = os.getenv("RAG_API_TOKEN", "")
     mode = os.getenv("RAG_AUTH_MODE", "local")
-    public_research = mode == "public" and public_research_request(request.method, request.url.path)
+    account = account_request(request.url.path)
+    if account and request.method not in {"GET", "HEAD"} and cross_site(request):
+        return JSONResponse({"detail": "Cross-site request refused."}, 403)
+    if request.url.path.rstrip("/") in {"/api/auth/login", "/api/auth/register"}:
+        if not rate_allowed(client, "sign-in", 10, window=60):
+            return JSONResponse({"detail": "Too many sign-in attempts. Try again in a minute."}, 429,
+                                headers={"Retry-After": "60"})
+        if request.url.path.rstrip("/") == "/api/auth/register" and not rate_allowed(client, "register", 10, window=3600):
+            return JSONResponse({"detail": "Too many new accounts from this network. Try again later."}, 429,
+                                headers={"Retry-After": "3600"})
+    public_research = mode == "public" and (account or public_research_request(request.method, request.url.path))
     if token and not public_research:
         supplied = request.headers.get("Authorization", "")
         if not hmac.compare_digest(supplied.encode(), ("Bearer " + token).encode()):
@@ -84,11 +109,14 @@ async def guard_api(request, call_next):
         return JSONResponse({"detail": "Deep research limit reached. Try again later."}, 429,
                             headers={"Retry-After": "3600"})
     if request.method in {"POST", "PUT", "PATCH"}:
+        # A saved answer carries the full report and its sources, so it may be larger than a question.
+        saving_answer = account and request.url.path.rstrip("/").endswith("/turns")
+        max_body = 262144 if saving_answer else 65536
         body = bytearray()
         async for chunk in request.stream():
             body.extend(chunk)
-            if len(body) > 65536:
-                return JSONResponse({"detail": "Request body exceeds 64 KiB."}, 413)
+            if len(body) > max_body:
+                return JSONResponse({"detail": f"Request body exceeds {max_body // 1024} KiB."}, 413)
         request._body = bytes(body)
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"

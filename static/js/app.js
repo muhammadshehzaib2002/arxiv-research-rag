@@ -1,11 +1,15 @@
-import { fetchPapers, fetchStats, queryRAG, researchRAG } from "./services/api.js?v=20261109-research";
+import {
+    fetchPapers, fetchStats, queryRAG, researchRAG, fetchCurrentUser, signOut,
+    listConversations, createConversation, fetchConversation, renameConversation, deleteConversation, saveTurn
+} from "./services/api.js?v=20261119-accounts";
 import { showToast } from "./utils/helpers.js?v=20261119-ui";
 
 // Import Web Components to register them
-import "./components/RagSidebar.js?v=20261119-ui";
-import "./components/RagChat.js?v=20261119-ui";
+import "./components/RagSidebar.js?v=20261119-accounts";
+import "./components/RagChat.js?v=20261119-accounts";
 import "./components/RagSources.js?v=20261119-ui";
-import "./components/RagEvaluation.js?v=20261119-ui";
+import "./components/RagEvaluation.js?v=20261119-accounts";
+import "./components/RagAuth.js?v=20261119-accounts";
 
 document.addEventListener("DOMContentLoaded", () => {
     // Select Web Components
@@ -57,18 +61,216 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     });
 
-    // Start a fresh conversation from the sidebar.
-    sidebar.addEventListener("new-chat", () => {
-        closeFilters();
-        if (queryInFlight) {
-            showToast("Wait for the current answer to finish first", "warning");
+    // ------------------------------------------------------------------
+    // Optional accounts and saved chats. Anyone can chat; only signed-in
+    // users' chats are saved, and a chat started before signing in is
+    // saved as soon as they sign in.
+    // ------------------------------------------------------------------
+    const auth = document.querySelector("rag-auth");
+    let currentUser = null;
+    let conversationId = null;     // saved chat on screen, once it exists on the server
+    let conversationTask = null;   // resolves to that chat's id while it is being created
+    let chatSession = 0;           // changes whenever a different chat is shown
+    let unsavedTurns = [];         // finished turns asked before signing in
+    let saveQueue = Promise.resolve();
+    const busyWarning = () => showToast("Wait for the current answer to finish first", "warning");
+
+    function titleFor(question) {
+        const title = question.replace(/\s+/g, " ").trim();
+        return title.length > 80 ? `${title.slice(0, 79).trimEnd()}…` : title;
+    }
+
+    // Keep only what the sources panel shows; passages can carry long text.
+    function savedSource(source) {
+        const fields = ["index", "paper_id", "title", "authors", "page_start", "pdf_url",
+            "relevance_score", "is_live_mcp", "extraction_warning"];
+        return Object.fromEntries(fields.filter(key => source[key] != null).map(key => [key, source[key]]));
+    }
+
+    // The open chat's id lives in the URL hash so a reload reopens it.
+    function showLocation(id) {
+        const { history, location } = window;
+        if (!history?.replaceState || !location) return;
+        history.replaceState(null, "", id ? `#/chat/${id}` : location.pathname + location.search);
+    }
+
+    async function refreshConversations() {
+        if (!currentUser) {
+            sidebar.setConversations([], null);
             return;
         }
-        sidebar.querySelector("#nav-chat-btn")?.click();
+        try {
+            sidebar.setConversations(await listConversations(), conversationId);
+        } catch (err) {
+            console.error("Could not load saved chats:", err);
+        }
+    }
+
+    function startNewChat() {
+        chatSession += 1;
+        conversationId = null;
+        conversationTask = null;
+        unsavedTurns = [];
         chatHistory.length = 0;
         sourcesPanel.toggle(false);
         sourcesPanel.setSources([]);
         chat.reset();
+        sidebar.setActiveConversation(null);
+        showLocation(null);
+    }
+
+    /** Save turns in order, creating the chat on the server with the first one. */
+    function queueSave(turns) {
+        const session = chatSession;
+        if (!conversationTask) {
+            conversationTask = createConversation(titleFor(turns[0].question)).then(conversation => {
+                if (session === chatSession) {
+                    conversationId = conversation.id;
+                    chat.setTitle(conversation.title);
+                    showLocation(conversation.id);
+                }
+                return conversation.id;
+            });
+        }
+        const task = conversationTask;
+        saveQueue = saveQueue
+            .then(() => task)
+            .then(async id => {
+                for (const turn of turns) await saveTurn(id, turn);
+            })
+            .then(refreshConversations)
+            .catch(err => {
+                console.error("Could not save chat:", err);
+                showToast(`This chat was not saved${err.message ? `: ${err.message}` : ""}`, "error");
+                if (session === chatSession && !conversationId) conversationTask = null;
+            });
+    }
+
+    function rememberTurn(question, response, deepResearch) {
+        const turn = {
+            question,
+            answer: response.answer,
+            sources: (response.sources || []).map(savedSource),
+            verification: response.verification || null,
+            deep_research: deepResearch
+        };
+        if (currentUser) queueSave([turn]);
+        else unsavedTurns.push(turn);
+    }
+
+    async function openConversation(id) {
+        closeFilters();
+        if (queryInFlight) return busyWarning();
+        if (!currentUser) return;
+        const session = ++chatSession;
+        let conversation;
+        try {
+            conversation = await fetchConversation(id);
+        } catch (err) {
+            if (session !== chatSession) return;
+            showToast(err.status === 404 ? "That chat no longer exists" : "Could not open that chat", "error");
+            showLocation(conversationId);
+            refreshConversations();
+            return;
+        }
+        if (session !== chatSession || queryInFlight) return;
+        sidebar.querySelector("#nav-chat-btn")?.click();
+        conversationId = id;
+        conversationTask = Promise.resolve(id);
+        unsavedTurns = [];
+        chat.showConversation(conversation);
+        chatHistory.length = 0;
+        for (const message of conversation.messages.slice(-6)) {
+            chatHistory.push({ role: message.role, content: Array.from(message.content).slice(0, 2000).join("") });
+        }
+        const lastAnswer = [...conversation.messages].reverse().find(message => message.role === "assistant");
+        sourcesPanel.toggle(false);
+        sourcesPanel.setSources(lastAnswer?.sources || []);
+        chat.updateSourceBadgeCount(lastAnswer?.sources?.length || 0);
+        sidebar.setActiveConversation(id);
+        showLocation(id);
+    }
+
+    async function loadAccount() {
+        try {
+            currentUser = await fetchCurrentUser();
+        } catch (err) {
+            console.error("Could not check sign-in:", err);
+            return;
+        }
+        sidebar.setUser(currentUser);
+        const linked = /^#\/chat\/([0-9a-f]{32})$/.exec(window.location?.hash || "")?.[1];
+        if (!currentUser) {
+            if (linked) showLocation(null);
+            return;
+        }
+        await refreshConversations();
+        if (linked) openConversation(linked);
+    }
+    loadAccount();
+
+    sidebar.addEventListener("new-chat", () => {
+        closeFilters();
+        if (queryInFlight) return busyWarning();
+        sidebar.querySelector("#nav-chat-btn")?.click();
+        startNewChat();
+    });
+
+    sidebar.addEventListener("open-conversation", event => openConversation(event.detail.id));
+
+    sidebar.addEventListener("rename-conversation", async ({ detail }) => {
+        try {
+            await renameConversation(detail.id, detail.title);
+            if (detail.id === conversationId) chat.setTitle(detail.title);
+        } catch (err) {
+            showToast(`Could not rename the chat${err.message ? `: ${err.message}` : ""}`, "error");
+        }
+        refreshConversations();
+    });
+
+    sidebar.addEventListener("delete-conversation", async ({ detail }) => {
+        if (detail.id === conversationId && queryInFlight) return busyWarning();
+        if (!window.confirm(`Delete "${detail.title}"? This cannot be undone.`)) return;
+        try {
+            await deleteConversation(detail.id);
+        } catch (err) {
+            if (err.status !== 404) {
+                showToast("Could not delete the chat", "error");
+                return;
+            }
+        }
+        if (detail.id === conversationId) startNewChat();
+        refreshConversations();
+    });
+
+    sidebar.addEventListener("sign-in", async () => {
+        closeFilters();
+        const user = await auth.open();
+        if (!user) return;
+        currentUser = user;
+        sidebar.setUser(user);
+        showToast(`Signed in as ${user.email}`);
+        if (unsavedTurns.length) {
+            const turns = unsavedTurns;
+            unsavedTurns = [];
+            queueSave(turns);
+        } else {
+            refreshConversations();
+        }
+    });
+
+    sidebar.addEventListener("sign-out", async () => {
+        if (queryInFlight) return busyWarning();
+        try {
+            await signOut();
+        } catch (err) {
+            showToast("Could not sign out", "error");
+            return;
+        }
+        currentUser = null;
+        sidebar.setUser(null);
+        startNewChat();
+        showToast("Signed out");
     });
 
     // Coordinate Filter Changes
@@ -205,6 +407,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 answerBubble = chat.appendMessage(response.answer, "ai", response.sources || []);
             }
             if (response.verification) chat.appendVerification(answerBubble, response.verification);
+            rememberTurn(queryText, response, deepResearch);
             // Keep three completed turns in memory. Bound each message so history
             // stays within the API's message and request-body limits.
             chatHistory.push(

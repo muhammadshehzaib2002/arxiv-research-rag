@@ -21,6 +21,7 @@ let releaseReport;
 const encode = event => new TextEncoder().encode(JSON.stringify(event) + "\n");
 globalThis.fetch = async (url, options) => {
     if (url === "/api/papers") return Response.json([]);
+    if (url === "/api/auth/me") return Response.json({ user: null });
     if (url === "/api/stats") return Response.json({ papers: 2, chunks: 3 });
     posted.push({ url, body: JSON.parse(options.body) });
     if (url === "/api/query/stream") {

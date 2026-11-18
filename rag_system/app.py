@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from typing import Optional, Literal
 from rag_system.security import guard_api
+from rag_system.account_routes import router as account_router
 from rag_system.observability import ObservabilityMiddleware, metrics_snapshot
 from rag_system.generation import StreamInterruptedError
 
@@ -33,6 +34,7 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
 )
 app.middleware("http")(guard_api)
+app.include_router(account_router)
 app.add_middleware(ObservabilityMiddleware)
 
 # Global database collection and BM25 search reference

@@ -33,12 +33,17 @@ function requestAccessToken(administration = false) {
     return pendingLogin;
 }
 
-async function apiFetch(url, options = {}) {
+/**
+ * `bearerChallengeOnly` is for account routes: they answer 401 when nobody is signed in,
+ * which must not open the administrator token prompt. Only the server's Bearer challenge does.
+ */
+async function apiFetch(url, options = {}, { bearerChallengeOnly = false } = {}) {
     const headers = new Headers(options.headers || {});
     const requestToken = accessToken;
     if (requestToken) headers.set("Authorization", `Bearer ${requestToken}`);
     let response = await fetch(url, { ...options, headers });
-    if (response.status === 401) {
+    const tokenChallenge = !bearerChallengeOnly || /^Bearer/i.test(response.headers.get("WWW-Authenticate") || "");
+    if (response.status === 401 && tokenChallenge) {
         // Another startup request may already have completed the shared login.
         if (accessToken === requestToken) {
             accessToken = await requestAccessToken(url.startsWith("/api/eval/") || url === "/api/metrics");
@@ -48,7 +53,9 @@ async function apiFetch(url, options = {}) {
     }
     if (!response.ok) {
         const body = await response.json().catch(() => null);
-        const detail = typeof body?.detail === "string" ? body.detail : `API request failed (${response.status}).`;
+        const detail = typeof body?.detail === "string" ? body.detail
+            : Array.isArray(body?.detail) && typeof body.detail[0]?.msg === "string" ? body.detail[0].msg.replace(/^Value error, /, "")
+            : `API request failed (${response.status}).`;
         const message = response.status === 503 && detail === "Hosted API access requires RAG_API_TOKEN."
             ? "Hosted access is not configured. Set RAG_API_TOKEN on the server and restart the service."
             : detail;
@@ -203,3 +210,58 @@ export async function runEval() {
     return data;
 }
 
+/* ----------------------------------------------------
+   Optional accounts and saved chat history
+   ---------------------------------------------------- */
+
+async function accountRequest(url, method = "GET", body) {
+    const options = { method, headers: {} };
+    if (body !== undefined) {
+        options.headers["Content-Type"] = "application/json";
+        options.body = JSON.stringify(body);
+    }
+    const response = await apiFetch(url, options, { bearerChallengeOnly: true });
+    return response.status === 204 ? null : response.json();
+}
+
+/** The signed-in user, or null for visitors without an account. */
+export async function fetchCurrentUser() {
+    return (await accountRequest("/api/auth/me")).user;
+}
+
+export async function signIn(email, password) {
+    return (await accountRequest("/api/auth/login", "POST", { email, password })).user;
+}
+
+export async function signUp(email, password) {
+    return (await accountRequest("/api/auth/register", "POST", { email, password })).user;
+}
+
+export async function signOut() {
+    await accountRequest("/api/auth/logout", "POST");
+}
+
+export async function listConversations() {
+    return (await accountRequest("/api/conversations")).conversations;
+}
+
+export async function createConversation(title) {
+    return accountRequest("/api/conversations", "POST", { title });
+}
+
+export async function fetchConversation(id) {
+    return accountRequest(`/api/conversations/${encodeURIComponent(id)}`);
+}
+
+export async function renameConversation(id, title) {
+    return accountRequest(`/api/conversations/${encodeURIComponent(id)}`, "PATCH", { title });
+}
+
+export async function deleteConversation(id) {
+    await accountRequest(`/api/conversations/${encodeURIComponent(id)}`, "DELETE");
+}
+
+/** Save one question with its answer, sources and citation check. */
+export async function saveTurn(id, turn) {
+    return accountRequest(`/api/conversations/${encodeURIComponent(id)}/turns`, "POST", turn);
+}
