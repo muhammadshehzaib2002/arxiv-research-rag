@@ -1,15 +1,15 @@
 import {
     fetchPapers, fetchStats, queryRAG, researchRAG, fetchCurrentUser, signOut,
     listConversations, createConversation, fetchConversation, renameConversation, deleteConversation, saveTurn
-} from "./services/api.js?v=20261119-accounts";
+} from "./services/api.js?v=20261119-privacy";
 import { showToast } from "./utils/helpers.js?v=20261119-ui";
 
 // Import Web Components to register them
-import "./components/RagSidebar.js?v=20261119-accounts";
-import "./components/RagChat.js?v=20261119-accounts";
+import "./components/RagSidebar.js?v=20261119-privacy";
+import "./components/RagChat.js?v=20261119-privacy";
 import "./components/RagSources.js?v=20261119-ui";
-import "./components/RagEvaluation.js?v=20261119-accounts";
-import "./components/RagAuth.js?v=20261119-accounts";
+import "./components/RagEvaluation.js?v=20261119-privacy";
+import "./components/RagAuth.js?v=20261119-privacy";
 
 document.addEventListener("DOMContentLoaded", () => {
     // Select Web Components
@@ -271,6 +271,17 @@ document.addEventListener("DOMContentLoaded", () => {
         sidebar.setUser(null);
         startNewChat();
         showToast("Signed out");
+    });
+
+    sidebar.addEventListener("account", async () => {
+        if (queryInFlight) return busyWarning();
+        closeFilters();
+        if (await auth.openAccount(currentUser) !== "deleted") return;
+        currentUser = null;
+        unsavedTurns = [];
+        sidebar.setUser(null);
+        startNewChat();
+        showToast("Your account and saved chats were deleted");
     });
 
     // Coordinate Filter Changes

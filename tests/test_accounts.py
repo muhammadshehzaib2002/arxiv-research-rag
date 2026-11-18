@@ -129,6 +129,59 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(statuses[:10], [401] * 10)
         self.assertEqual(statuses[10], 429)
 
+    def test_users_can_download_their_data(self):
+        client = self.client("ada@example.com")
+        chat = client.post("/api/conversations", json={"title": "Saved"}).json()["id"]
+        client.post(f"/api/conversations/{chat}/turns", json={"question": "q", "answer": "a"})
+        self.client("eve@example.com").post("/api/conversations", json={"title": "Not Ada's"})
+
+        response = client.get("/api/auth/export")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("attachment", response.headers["content-disposition"])
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        data = response.json()
+        self.assertEqual(data["account"]["email"], "ada@example.com")
+        self.assertNotIn("password_hash", data["account"])
+        self.assertEqual([conversation["title"] for conversation in data["conversations"]], ["Saved"])
+        self.assertEqual([message["content"] for message in data["conversations"][0]["messages"]], ["q", "a"])
+        self.assertEqual(self.client().get("/api/auth/export").status_code, 401)
+
+    def test_deleting_an_account_erases_everything_linked_to_it(self):
+        ada = self.client("ada@example.com")
+        chat = ada.post("/api/conversations", json={"title": "Private"}).json()["id"]
+        ada.post(f"/api/conversations/{chat}/turns", json={"question": "q", "answer": "a"})
+        other_device = self.client()
+        other_device.post("/api/auth/login", json={"email": "ada@example.com", "password": PASSWORD})
+        eve = self.client("eve@example.com")
+        eve.post("/api/conversations", json={"title": "Eve's"})
+
+        wrong = ada.post("/api/auth/delete-account", json={"password": "not my password"})
+        self.assertEqual(wrong.status_code, 403)
+        self.assertEqual(ada.get(f"/api/conversations/{chat}").status_code, 200, "A wrong password deletes nothing.")
+
+        self.assertEqual(ada.post("/api/auth/delete-account", json={"password": PASSWORD}).status_code, 204)
+        self.assertEqual(ada.get("/api/auth/me").json(), {"user": None})
+        self.assertEqual(other_device.get("/api/auth/me").json(), {"user": None}, "Every session ends.")
+        with closing(sqlite3.connect(self.database)) as database:
+            counts = {table: database.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                      for table in ("users", "sessions", "conversations", "messages")}
+        self.assertEqual(counts, {"users": 1, "sessions": 1, "conversations": 1, "messages": 0},
+                         "Only Eve's account, session and chat remain.")
+        self.assertEqual(eve.get("/api/conversations").json()["conversations"][0]["title"], "Eve's")
+        login = self.client().post("/api/auth/login", json={"email": "ada@example.com", "password": PASSWORD})
+        self.assertEqual(login.status_code, 401)
+        self.assertEqual(self.client().post("/api/auth/delete-account", json={"password": PASSWORD}).status_code, 401)
+
+    def test_delete_account_password_guesses_are_rate_limited(self):
+        client = self.client("ada@example.com")
+        statuses = [client.post("/api/auth/delete-account", json={"password": "guess"}).status_code for _ in range(10)]
+        self.assertEqual(statuses[-1], 429, "Registering used one attempt; guesses share the sign-in limit.")
+        self.assertEqual(statuses[:9], [403] * 9)
+        evil = client.post("/api/auth/delete-account", json={"password": PASSWORD},
+                           headers={"Origin": "https://evil.example"})
+        self.assertEqual(evil.status_code, 403)
+        self.assertEqual(client.get("/api/auth/me").json()["user"]["email"], "ada@example.com")
+
     def test_long_reports_can_be_saved_but_other_bodies_stay_small(self):
         client = self.client("ada@example.com")
         chat = client.post("/api/conversations", json={"title": "Report"}).json()["id"]

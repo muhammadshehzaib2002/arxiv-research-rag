@@ -241,6 +241,16 @@ export async function signOut() {
     await accountRequest("/api/auth/logout", "POST");
 }
 
+/** Everything stored about the signed-in user: their account and every saved chat. */
+export async function fetchAccountData() {
+    return accountRequest("/api/auth/export");
+}
+
+/** Permanently delete the account and its saved chats; the password is checked again. */
+export async function deleteAccount(password) {
+    await accountRequest("/api/auth/delete-account", "POST", { password });
+}
+
 export async function listConversations() {
     return (await accountRequest("/api/conversations")).conversations;
 }

@@ -144,6 +144,13 @@ body {
 .link-btn { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-weight: 500; cursor: pointer; }
 .link-btn:hover { color: var(--accent-hover); text-decoration: underline; text-underline-offset: 3px; }
 .auth-close { position: absolute; top: -20px; right: -14px; }
+
+/* Account dialog: download data, delete account */
+.account-dialog-email { overflow-wrap: anywhere; }
+.account-section { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--border); }
+.account-section h3 { font-size: 14px; font-weight: 600; color: var(--text); }
+.account-section p { font-size: 13px; }
+.account-danger h3 { color: var(--danger); }
 [hidden] { display: none !important; }
 
 /* ----------------------------------------------------
@@ -879,6 +886,10 @@ rag-chat:not(.is-empty) .suggestions { display: none; }
     justify-content: center;
 }
 .btn-secondary:hover { background: var(--surface-2); }
+
+.btn-danger { background: var(--danger); color: #fff; justify-content: center; }
+.btn-danger:hover:not(:disabled) { opacity: 0.88; }
+.btn-danger:disabled { opacity: 0.55; cursor: progress; }
 
 .btn-icon {
     padding: 0;

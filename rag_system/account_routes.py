@@ -3,6 +3,7 @@ import json
 from typing import Any, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from rag_system import accounts
@@ -15,6 +16,10 @@ ConversationId = Path(pattern=r"^[0-9a-f]{32}$")
 class Credentials(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=8, max_length=256)
+
+
+class PasswordConfirmation(BaseModel):
+    password: str = Field(min_length=1, max_length=256)
 
 
 class TitleUpdate(BaseModel):
@@ -117,6 +122,24 @@ def login(credentials: Credentials, request: Request, response: Response):
 @router.post("/auth/logout", status_code=204)
 def logout(request: Request, response: Response):
     accounts.delete_session(request.cookies.get(accounts.SESSION_COOKIE))
+    response.delete_cookie(accounts.SESSION_COOKIE, path="/")
+
+
+@router.get("/auth/export")
+def export_account(user=Depends(require_user)):
+    """Download everything stored about the signed-in user."""
+    data = accounts.export_account(user["id"])
+    if data is None:
+        raise HTTPException(404, "Account not found.")
+    return JSONResponse(data, headers={"Cache-Control": "no-store",
+                                       "Content-Disposition": 'attachment; filename="my-research-chats.json"'})
+
+
+@router.post("/auth/delete-account", status_code=204)
+def delete_account(body: PasswordConfirmation, response: Response, user=Depends(require_user)):
+    """Permanently delete the account and all its saved chats. Needs the password again."""
+    if not accounts.delete_account(user["id"], body.password):
+        raise HTTPException(403, "Incorrect password.")
     response.delete_cookie(accounts.SESSION_COOKIE, path="/")
 
 

@@ -77,7 +77,8 @@ async def guard_api(request, call_next):
     account = account_request(request.url.path)
     if account and request.method not in {"GET", "HEAD"} and cross_site(request):
         return JSONResponse({"detail": "Cross-site request refused."}, 403)
-    if request.url.path.rstrip("/") in {"/api/auth/login", "/api/auth/register"}:
+    # Deleting an account checks the password, so it shares sign-in's guessing limit.
+    if request.url.path.rstrip("/") in {"/api/auth/login", "/api/auth/register", "/api/auth/delete-account"}:
         if not rate_allowed(client, "sign-in", 10, window=60):
             return JSONResponse({"detail": "Too many sign-in attempts. Try again in a minute."}, 429,
                                 headers={"Retry-After": "60"})

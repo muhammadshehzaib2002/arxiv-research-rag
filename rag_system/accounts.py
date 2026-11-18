@@ -185,6 +185,36 @@ def delete_session(token):
             db.execute("DELETE FROM sessions WHERE token_hash = ?", (_token_hash(token),))
 
 
+def delete_account(user_id, password):
+    """Erase the user and, by cascade, their sessions, chats and messages.
+    Returns False (and deletes nothing) when the password is wrong."""
+    with _connect() as db:
+        row = db.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
+    if row is None or not verify_password(password, row["password_hash"]):
+        return False
+    with _connect() as db:
+        # Overwrite the deleted rows instead of leaving them readable in free database pages.
+        db.execute("PRAGMA secure_delete = ON")
+        db.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    return True
+
+
+def export_account(user_id):
+    """Everything stored about the user, as JSON-ready data (the password hash is left out)."""
+    with _connect() as db:
+        user = db.execute("SELECT id, email, created_at FROM users WHERE id = ?", (user_id,)).fetchone()
+        if user is None:
+            return None
+        ids = [row["id"] for row in db.execute(
+            "SELECT id FROM conversations WHERE user_id = ? ORDER BY created_at", (user_id,))]
+    return {
+        "exported_at": time.time(),
+        "account": {"id": user["id"], "email": user["email"], "created_at": user["created_at"]},
+        "conversations": [conversation for conversation in (get_conversation(user_id, cid) for cid in ids)
+                          if conversation is not None],
+    }
+
+
 # ---------------------------------------------------------------- conversations
 
 def _summary(row):

@@ -49,6 +49,12 @@ globalThis.fetch = async (url, options = {}) => {
         ] });
     }
     if (url.endsWith("/turns")) return Response.json({ saved: true }, { status: 201 });
+    if (url === "/api/auth/export") return Response.json({ account: { email: state.user.email }, conversations: state.conversations });
+    if (url === "/api/auth/delete-account") {
+        if (body.password !== "long enough password") return Response.json({ detail: "Incorrect password." }, { status: 403 });
+        state.user = null;
+        return new Response(null, { status: 204 });
+    }
     if (url === "/api/query/stream") {
         queries.push(body);
         return new Response(JSON.stringify({ type: "result", answer: `Answer ${queries.length} [Source 1].`, sources }) + "\n");
@@ -157,6 +163,40 @@ try {
     await settle();
     assert.ok(chat.classList.contains("is-empty"));
     assert.equal(window.location.hash, "");
+
+    // Account dialog: download your data, then delete the account with your password.
+    const downloads = [];
+    window.URL.createObjectURL = blob => { downloads.push(blob); return "blob:export"; };
+    window.URL.revokeObjectURL = () => {};
+    globalThis.URL.createObjectURL = window.URL.createObjectURL;
+    globalThis.URL.revokeObjectURL = window.URL.revokeObjectURL;
+    window.HTMLAnchorElement.prototype.click = function () { downloads.push(this.download); };
+    sidebar.querySelector('[data-account-action="account"]').click();
+    await settle();
+    const account = document.querySelector("rag-auth .account-dialog");
+    assert.ok(account.open);
+    assert.equal(account.querySelector(".account-dialog-email").textContent, "ada@example.com");
+    account.querySelector(".account-export").click();
+    await settle();
+    assert.equal(downloads.at(-1), "my-research-chats.json");
+    const exported = JSON.parse(await downloads.find(item => typeof item !== "string").text());
+    assert.equal(exported.account.email, "ada@example.com");
+
+    const confirmDelete = async password => {
+        account.querySelector("#account-password").value = password;
+        account.querySelector("form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+        await settle();
+    };
+    await confirmDelete("");
+    assert.equal(account.querySelector(".form-error").textContent, "Enter your password to delete your account.");
+    assert.equal(posts("/api/auth/delete-account").length, 0);
+    await confirmDelete("wrong password");
+    assert.equal(account.querySelector(".form-error").textContent, "Incorrect password.");
+    assert.ok(account.open, "A wrong password keeps the dialog open.");
+    await confirmDelete("long enough password");
+    assert.equal(account.open, false);
+    assert.ok(sidebar.querySelector('#account-area [data-account-action="sign-in"]'), "Deleting signs the visitor out.");
+    assert.ok(chat.classList.contains("is-empty"));
     assert.deepEqual(errors, []);
     console.log = originalLog;
     console.log("# Saved chats: listing, saving, continuing, reopening, sign-out and sign-in saving all passed.");
