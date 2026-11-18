@@ -334,13 +334,16 @@ def verify(state: ResearchState, config: RunnableConfig):
             record.update(status="skipped", note="Not enough time left to check claims.")
         else:
             ctx.status("verifying")
+            # The report and the evidence share one budget, like the writer's notes and evidence.
+            evidence = fit_blocks([evidence_block(s) for s in sources],
+                                  max_chars=max(MAX_CONTEXT_CHARS - len(report), MAX_CONTEXT_CHARS // 2))
             try:
                 checked = structured_call("citation_checker", (
                     "You are the citation-checking agent. From the report below, take up to 8 of the most "
                     "important factual claims that carry a [Source n] citation. For each, judge whether the cited "
                     "sources' text supports it: yes, partly, or no. Use only the evidence text; give a short note "
                     f"when the answer is not yes.\n{UNTRUSTED}\n\nReport:\n{report}\n\n"
-                    f"Evidence:\n{fit_blocks([evidence_block(s) for s in sources])}"
+                    f"Evidence:\n{evidence}"
                 ), VerificationResult, ctx.budget)
                 claims = [c.model_copy(update={"source_ids": valid_ids(c.source_ids, len(sources))}).model_dump()
                           for c in checked.claims]
