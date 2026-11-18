@@ -1,4 +1,4 @@
-import { formatMarkdown } from "../utils/helpers.js?v=20261025-stream";
+import { formatMarkdown } from "../utils/helpers.js?v=20261119-ui";
 
 const AGENT_LABELS = {
     planner: "Breaking the question into focused sub-questions",
@@ -21,40 +21,40 @@ class RagChat extends HTMLElement {
     }
 
     render() {
+        const hour = new Date().getHours();
+        const greeting = hour >= 5 && hour < 12 ? "Good morning" : hour >= 12 && hour < 18 ? "Good afternoon" : "Good evening";
+        const icon = path => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+        const suggestions = [
+            ["Explain AR-RAG", "What is Autoregressive Retrieval Augmentation (AR-RAG)?", '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>'],
+            ["How Ragas scores RAG", "How does the Ragas framework evaluate RAG pipelines?", '<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/>'],
+            ["Retrieval security threats", "What are the main security threats in retrieval stages?", '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>']
+        ];
+        this.classList.add("is-empty");
         this.innerHTML = `
             <header class="chat-header">
                 <div class="chat-title-info">
-                    <h2>Interactive RAG Chat</h2>
-                    <p>Grounding answers strictly in the scientific literature database</p>
+                    <h2>Research chat</h2>
+                    <p>Answers grounded in the indexed arXiv papers</p>
                 </div>
                 <button id="toggle-sources-btn" class="btn sources-toggle" title="View sources" aria-label="View sources" aria-expanded="false" aria-controls="sources-panel">
-                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h6"/></svg>
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h6"/></svg>
                     <span>Sources</span><span class="source-count" id="source-badge">0</span>
                 </button>
             </header>
 
             <section class="message-feed" id="message-feed">
-                <!-- Welcome Card -->
                 <div class="welcome-card" id="welcome-card">
-                    <div class="welcome-icon">
-                        <i data-lucide="sparkles"></i>
-                    </div>
-                    <h2>Explore the research.</h2>
-                    <p>Ask a question, compare methods, or explore a paper. Answers are grounded in research, with sources you can check.</p>
-                    
-                    <div class="example-questions">
-                        <h3>Try asking:</h3>
-                        <button class="example-btn">What is Autoregressive Retrieval Augmentation (AR-RAG)?</button>
-                        <button class="example-btn">How does the Ragas framework evaluate RAG pipelines?</button>
-                        <button class="example-btn">What are the main security threats in retrieval stages?</button>
-                    </div>
+                    <h2 class="greeting">
+                        <svg class="greeting-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></svg>
+                        <span>${greeting}</span>
+                    </h2>
                 </div>
             </section>
 
             <footer class="input-panel">
                 <form id="chat-form" class="input-form">
                     <div class="composer">
-                        <textarea id="chat-input" placeholder="Ask about arXiv papers..." rows="1" required aria-label="Your question"></textarea>
+                        <textarea id="chat-input" placeholder="How can I help with your research?" rows="1" required aria-label="Your question"></textarea>
                         <div class="composer-toolbar">
                             <label class="mode-chip" title="Plans sub-questions, compares papers, finds research gaps and checks citations">
                                 <input type="checkbox" id="deep-research-toggle" aria-describedby="deep-research-hint">
@@ -62,21 +62,21 @@ class RagChat extends HTMLElement {
                                 <span>Deep research</span>
                             </label>
                             <button type="submit" class="send-btn" id="send-btn" aria-label="Send question" title="Send question">
-                                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
                             </button>
                         </div>
                     </div>
                     <div class="composer-hint">
                         <span id="deep-research-hint" class="mode-hint">Deep research plans sub-questions, compares papers, finds research gaps and checks citations. Takes about a minute.</span>
-                        <span class="kbd-hint">Enter to send · Shift + Enter for a new line</span>
+                        <span class="disclaimer">Answers can be wrong. Check them against the cited sources.</span>
                     </div>
                 </form>
+                <div class="suggestions" role="group" aria-label="Example questions">
+                    ${suggestions.map(([label, prompt, path]) =>
+                        `<button type="button" class="suggestion-chip" data-prompt="${prompt}" title="${prompt}">${icon(path)}${label}</button>`).join("")}
+                </div>
             </footer>
         `;
-
-        if (window.lucide) {
-            window.lucide.createIcons();
-        }
     }
 
     setupListeners() {
@@ -99,9 +99,9 @@ class RagChat extends HTMLElement {
         chatInput.addEventListener("input", autoGrow);
 
         // Click on suggestion buttons
-        this.querySelectorAll(".example-btn").forEach(btn => {
+        this.querySelectorAll(".suggestion-chip").forEach(btn => {
             btn.addEventListener("click", () => {
-                chatInput.value = btn.textContent;
+                chatInput.value = btn.dataset.prompt;
                 autoGrow();
                 chatInput.focus();
             });
@@ -131,11 +131,8 @@ class RagChat extends HTMLElement {
         // Reset input
         this.resetInput();
 
-        // Hide welcome card
-        const welcomeCard = this.querySelector("#welcome-card");
-        if (welcomeCard) {
-            welcomeCard.style.display = "none";
-        }
+        // Leave the centred greeting layout once the conversation starts.
+        this.classList.remove("is-empty");
 
         // Dispatch submit event
         this.dispatchEvent(new CustomEvent("query-submit", {
@@ -148,6 +145,19 @@ class RagChat extends HTMLElement {
         const chatInput = this.querySelector("#chat-input");
         chatInput.value = "";
         chatInput.style.height = "auto";
+    }
+
+    /** Clear the conversation and return to the greeting screen. */
+    reset() {
+        for (const wrapper of this.querySelectorAll("#message-feed .message-wrapper")) {
+            clearInterval(wrapper.timer);
+            wrapper.remove();
+        }
+        this.classList.add("is-empty");
+        this.resetInput();
+        this.updateSourceBadgeCount(0);
+        this.setSourcesExpanded(false);
+        this.querySelector("#chat-input").focus();
     }
 
     setBusy(busy) {
@@ -187,7 +197,12 @@ class RagChat extends HTMLElement {
         note.className = "verification-note pending";
         note.setAttribute("role", "status");
         note.textContent = "Checking the report's claims against the cited papers...";
-        wrapper.appendChild(note);
+        this.insertNote(wrapper, note);
+    }
+
+    /** Notes sit between the answer and its action row. */
+    insertNote(wrapper, note) {
+        wrapper.insertBefore(note, wrapper.querySelector(".message-actions"));
     }
 
     /**
@@ -235,7 +250,7 @@ class RagChat extends HTMLElement {
             }
             note.appendChild(list);
         }
-        wrapper.appendChild(note);
+        this.insertNote(wrapper, note);
         this.scrollToBottom();
     }
 
@@ -249,13 +264,16 @@ class RagChat extends HTMLElement {
         const wrapper = document.createElement("div");
         wrapper.className = `message-wrapper ${sender}`;
         wrapper.answerSources = sources;
+        wrapper.rawText = text;
 
         const bubble = document.createElement("div");
         bubble.className = "message-bubble";
+        wrapper.appendChild(bubble);
 
         if (sender === "user") {
             bubble.textContent = text;
         } else {
+            wrapper.appendChild(this.createActions(wrapper));
             bubble.innerHTML = formatMarkdown(text);
             // Keep each answer's citations tied to that answer's sources.
             bubble.addEventListener("click", event => {
@@ -268,14 +286,36 @@ class RagChat extends HTMLElement {
             });
         }
 
-        wrapper.appendChild(bubble);
         feed.appendChild(wrapper);
         this.scrollToBottom();
         return wrapper;
     }
 
+    /** Copy button shown under a finished answer. */
+    createActions(wrapper) {
+        const actions = document.createElement("div");
+        actions.className = "message-actions";
+        actions.innerHTML = `
+            <button type="button" class="action-btn" aria-label="Copy answer" title="Copy">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span class="action-label">Copied</span>
+            </button>`;
+        const copy = actions.querySelector(".action-btn");
+        copy.addEventListener("click", async () => {
+            try {
+                await navigator.clipboard.writeText(wrapper.rawText || "");
+                copy.classList.add("copied");
+                setTimeout(() => copy.classList.remove("copied"), 2000);
+            } catch (error) {
+                console.error("Copy failed:", error);
+            }
+        });
+        return actions;
+    }
+
     updateStreamingMessage(wrapper, text, sources, complete = false) {
         wrapper.answerSources = sources;
+        wrapper.rawText = text;
         const feed = this.querySelector("#message-feed");
         const followAnswer = feed.scrollHeight - feed.scrollTop - feed.clientHeight <= 80;
         const bubble = wrapper.querySelector(".message-bubble");

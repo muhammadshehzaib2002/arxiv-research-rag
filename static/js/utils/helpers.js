@@ -118,21 +118,7 @@ export function formatMarkdown(text) {
 export function showToast(message, type = "success") {
     const toast = document.createElement("div");
     toast.className = `toast ${type}`;
-    toast.style.position = "absolute";
-    toast.style.bottom = "20px";
-    toast.style.left = "50%";
-    toast.style.transform = "translateX(-50%)";
-    toast.style.background = type === "error" ? "#ef4444" : "rgba(30,30,50,0.9)";
-    toast.style.color = "#fff";
-    toast.style.padding = "10px 20px";
-    toast.style.borderRadius = "8px";
-    toast.style.boxShadow = "0 4px 16px rgba(0,0,0,0.5)";
-    toast.style.zIndex = "100";
-    toast.style.fontSize = "13px";
-    toast.style.backdropFilter = "blur(10px)";
-    toast.style.border = "1px solid rgba(255,255,255,0.1)";
-    toast.style.transition = "opacity 0.3s ease-out";
-    
+    toast.setAttribute("role", type === "error" ? "alert" : "status");
     toast.textContent = message;
     document.body.appendChild(toast);
 

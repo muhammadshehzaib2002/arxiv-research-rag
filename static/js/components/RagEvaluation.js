@@ -1,6 +1,6 @@
-import { escapeHTML } from "../utils/helpers.js?v=20261025-stream";
+import { escapeHTML } from "../utils/helpers.js?v=20261119-ui";
 import { fetchLatestEval, fetchEvalHistory, runEval } from "../services/api.js?v=20261109-research";
-import { showToast } from "../utils/helpers.js?v=20261025-stream";
+import { showToast } from "../utils/helpers.js?v=20261119-ui";
 
 /**
  * Web Component for RAG Triad Evaluation Dashboard.
@@ -14,17 +14,17 @@ class RagEvaluation extends HTMLElement {
         this.innerHTML = `
             <header class="chat-header">
                 <div class="chat-title-info">
-                    <h2>RAG Triad Quantitative Evaluation</h2>
-                    <p>Automated regression testing and LLM-as-a-judge metric monitoring</p>
+                    <h2>RAG Triad evaluation</h2>
+                    <p>Regression testing with LLM-as-a-judge metrics</p>
                 </div>
-                <button id="run-eval-btn" class="btn btn-primary" style="background: linear-gradient(135deg, #6d28d9 0%, #4f46e5 100%); color: #fff; box-shadow: 0 4px 16px rgba(109, 40, 217, 0.4);">
-                    <i data-lucide="play-circle"></i> Run Evaluation Suite
+                <button id="run-eval-btn" class="btn btn-primary">
+                    <i data-lucide="play"></i> Run evaluation
                 </button>
             </header>
 
             <section class="message-feed eval-feed" id="eval-container">
                 <div class="skeleton-dashboard">
-                    <div class="skeleton-card" style="height: 140px;"></div>
+                    <div class="skeleton-card" style="height: 128px;"></div>
                     <div class="skeleton-card" style="height: 300px;"></div>
                 </div>
             </section>
@@ -58,7 +58,7 @@ class RagEvaluation extends HTMLElement {
             console.error("Error loading evaluation data:", err);
             container.innerHTML = `
                 <div class="empty-state">
-                    <i data-lucide="alert-triangle" style="color: #ef4444;"></i>
+                    <i data-lucide="triangle-alert" class="score-red"></i>
                     <p>Failed to load evaluation data: ${escapeHTML(err.message)}</p>
                 </div>
             `;
@@ -69,11 +69,8 @@ class RagEvaluation extends HTMLElement {
     renderEmptyState() {
         const container = this.querySelector("#eval-container");
         container.innerHTML = `
-            <div class="welcome-card" id="eval-welcome-card" style="max-width: 650px; margin: 40px auto;">
-                <div class="welcome-icon" style="background: rgba(109, 40, 217, 0.15); border-color: rgba(109, 40, 217, 0.3);">
-                    <i data-lucide="gauge"></i>
-                </div>
-                <h2>Establish Your Quantitative Baseline</h2>
+            <div class="eval-intro" id="eval-welcome-card">
+                <h2 class="greeting">Establish a quality baseline</h2>
                 <p>Verify if modifications to chunking strategies, prompt templates, or retrieval architectures improve or regress system accuracy. Running this suite will assess the RAG pipeline on a configurable research test set (15 built-in smoke cases) using <strong>Gemini</strong> LLM-as-a-judge.</p>
                 
                 <div class="triad-explain-grid">
@@ -91,8 +88,8 @@ class RagEvaluation extends HTMLElement {
                     </div>
                 </div>
 
-                <button id="start-first-eval-btn" class="btn btn-primary" style="margin: 24px auto 0 auto; background: linear-gradient(135deg, #6d28d9 0%, #4f46e5 100%); color: #fff; padding: 12px 24px;">
-                    <i data-lucide="play-circle"></i> Run Baseline Evaluation
+                <button id="start-first-eval-btn" class="btn btn-primary">
+                    <i data-lucide="play"></i> Run baseline evaluation
                 </button>
             </div>
         `;
@@ -135,7 +132,7 @@ class RagEvaluation extends HTMLElement {
                 `;
             }).join("");
         } else {
-            historyHtml = `<p class="text-muted" style="font-size: 13px; text-align: center; padding: 10px;">No historical runs recorded.</p>`;
+            historyHtml = `<p class="text-muted" style="font-size: 13px; text-align: center; padding: 10px;">No earlier runs yet.</p>`;
         }
 
         // Generate details cards
@@ -273,21 +270,21 @@ class RagEvaluation extends HTMLElement {
         // 1. Set UI into loading state
         if (runBtn) {
             runBtn.disabled = true;
-            runBtn.innerHTML = `<i data-lucide="loader" class="spin"></i> Running Evaluation...`;
+            runBtn.innerHTML = `<i data-lucide="loader" class="spin"></i> Running evaluation...`;
         }
 
         container.innerHTML = `
-            <div class="welcome-card eval-loading-state" style="max-width: 600px; margin: 60px auto; padding: 40px 30px;">
+            <div class="eval-intro eval-loading-state">
                 <div class="eval-loading-orb">
                     <div class="orb-ring pulse-1"></div>
                     <div class="orb-ring pulse-2"></div>
                     <div class="orb-core">
-                        <i data-lucide="cpu" style="width: 32px; height: 32px; color: var(--accent-cyan);"></i>
+                        <i data-lucide="cpu"></i>
                     </div>
                 </div>
                 
-                <h3 style="margin-top: 30px; font-size: 18px; color: #fff;">LLM-as-a-Judge Evaluating Pipeline</h3>
-                <p style="font-size: 13.5px; color: var(--text-muted); line-height: 1.6; margin-bottom: 24px;">
+                <h3>Judging the pipeline</h3>
+                <p>
                     Running Ragas validation across the 5 synthetic test cases. This makes API calls to Gemini and calculates the RAG Triad scores. Please wait about 20-30 seconds...
                 </p>
 

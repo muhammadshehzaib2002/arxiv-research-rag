@@ -1,11 +1,11 @@
 import { fetchPapers, fetchStats, queryRAG, researchRAG } from "./services/api.js?v=20261109-research";
-import { showToast } from "./utils/helpers.js?v=20261025-stream";
+import { showToast } from "./utils/helpers.js?v=20261119-ui";
 
 // Import Web Components to register them
-import "./components/RagSidebar.js?v=20261025-menu";
-import "./components/RagChat.js?v=20261114-thinking";
-import "./components/RagSources.js?v=20261025-stream";
-import "./components/RagEvaluation.js?v=20261025-stream";
+import "./components/RagSidebar.js?v=20261119-ui";
+import "./components/RagChat.js?v=20261119-ui";
+import "./components/RagSources.js?v=20261119-ui";
+import "./components/RagEvaluation.js?v=20261119-ui";
 
 document.addEventListener("DOMContentLoaded", () => {
     // Select Web Components
@@ -55,6 +55,20 @@ document.addEventListener("DOMContentLoaded", () => {
             if (sourcesPanel) sourcesPanel.toggle(false);
             chat.setSourcesExpanded(false);
         }
+    });
+
+    // Start a fresh conversation from the sidebar.
+    sidebar.addEventListener("new-chat", () => {
+        closeFilters();
+        if (queryInFlight) {
+            showToast("Wait for the current answer to finish first", "warning");
+            return;
+        }
+        sidebar.querySelector("#nav-chat-btn")?.click();
+        chatHistory.length = 0;
+        sourcesPanel.toggle(false);
+        sourcesPanel.setSources([]);
+        chat.reset();
     });
 
     // Coordinate Filter Changes
