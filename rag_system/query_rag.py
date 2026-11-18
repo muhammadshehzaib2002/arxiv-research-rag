@@ -43,6 +43,9 @@ try:
 except ImportError:
     HAS_COHERE = False
 
+COHERE_PAUSE_SECONDS = 60
+
+
 class Reranker:
     @staticmethod
     def _with_relevance_scores(passages, provider):
@@ -59,12 +62,15 @@ class Reranker:
         self.sentence_transformers_client = None
         self.provider = None
         self.is_active = False
-        
+        self.cohere_paused_until = 0.0
+
         # 1. Try to initialize Cohere Reranker if API key is provided
         if self.cohere_api_key and self.cohere_api_key != "your_cohere_api_key_here":
             if HAS_COHERE:
                 try:
-                    self.cohere_client = cohere.Client(api_key=self.cohere_api_key)
+                    # No SDK retries: a slow or limited Cohere call falls back to the local model instead.
+                    self.cohere_client = cohere.ClientV2(api_key=self.cohere_api_key, max_retries=0,
+                                                         timeout=float(os.getenv("COHERE_TIMEOUT_SECONDS", "10")))
                     self.provider = "cohere"
                     self.is_active = True
                     print("🚀 Cohere Rerank client initialized successfully.")
@@ -72,21 +78,20 @@ class Reranker:
                     print(f"⚠️ Failed to initialize Cohere client: {e}")
             else:
                 print("⚠️ Cohere package is missing but COHERE_API_KEY is configured.")
-                
-        # 2. Try to initialize local Sentence-Transformers Cross-Encoder
-        if not self.is_active:
-            try:
-                from sentence_transformers import CrossEncoder
-                print("🤖 Initializing local Sentence-Transformers Cross-Encoder (ms-marco-MiniLM-L-6-v2)...")
-                self.sentence_transformers_client = CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2', max_length=512)
-                self.provider = "sentence-transformers"
-                self.is_active = True
-                print("✅ Cross-Encoder reranker initialized successfully.")
-            except Exception as e:
-                print(f"⚠️ Local Cross-Encoder not available or failed to load: {e}")
-                
+
+        # 2. Local Sentence-Transformers Cross-Encoder; with Cohere it is the fallback when Cohere fails.
+        try:
+            from sentence_transformers import CrossEncoder
+            print("🤖 Initializing local Sentence-Transformers Cross-Encoder (ms-marco-MiniLM-L-6-v2)...")
+            self.sentence_transformers_client = CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2', max_length=512)
+            self.provider = self.provider or "sentence-transformers"
+            self.is_active = True
+            print("✅ Cross-Encoder reranker initialized successfully.")
+        except Exception as e:
+            print(f"⚠️ Local Cross-Encoder not available or failed to load: {e}")
+
         # 3. Fallback: Try to initialize local FlashRank if Cross-Encoder is not active
-        if not self.is_active:
+        if self.sentence_transformers_client is None:
             if HAS_FLASHRANK:
                 try:
                     model_name = os.getenv("FLASHRANK_MODEL", "ms-marco-MiniLM-L-12-v2")
@@ -95,7 +100,7 @@ class Reranker:
                     if cache_dir := os.getenv("FLASHRANK_CACHE_DIR"):
                         options["cache_dir"] = cache_dir
                     self.flashrank_client = Ranker(**options)
-                    self.provider = "flashrank"
+                    self.provider = self.provider or "flashrank"
                     self.is_active = True
                     print("✅ FlashRank reranker initialized successfully.")
                 except Exception as e:
@@ -111,17 +116,17 @@ class Reranker:
         if not passages:
             return []
             
-        # If Cohere client is active
-        if self.cohere_client:
+        # If Cohere client is active and not paused after a rate limit
+        if self.cohere_client and time.monotonic() >= getattr(self, "cohere_paused_until", 0.0):
             try:
                 doc_texts = [p["text"] for p in passages]
                 response = self.cohere_client.rerank(
-                    model="rerank-english-v3.0",
+                    model=os.getenv("COHERE_RERANK_MODEL", "rerank-v3.5"),
                     query=query,
                     documents=doc_texts,
                     top_n=len(passages)
                 )
-                
+
                 reranked = []
                 for res in response.results:
                     idx = res.index
@@ -130,7 +135,10 @@ class Reranker:
                     reranked.append(passage)
                 return self._with_relevance_scores(reranked, "cohere")
             except Exception as e:
-                print(f"⚠️ Cohere reranking failed: {e}. Falling back to other ordering.")
+                if "429" in str(e) or "TooManyRequests" in type(e).__name__:
+                    # Trial keys allow about 10 calls a minute; use the local model until then.
+                    self.cohere_paused_until = time.monotonic() + COHERE_PAUSE_SECONDS
+                print(f"⚠️ Cohere reranking failed: {type(e).__name__}: {str(e)[:200]}. Falling back to other ordering.")
                 
         # If Sentence-Transformers Cross-Encoder is active
         if self.sentence_transformers_client:
@@ -223,6 +231,9 @@ def warm_query_models():
         reranker = get_reranker()
         if reranker.provider in {"sentence-transformers", "flashrank"}:
             reranker.rerank("startup check", [{"id": "startup", "text": "startup check", "metadata": {}}])
+        elif (local := getattr(reranker, "sentence_transformers_client", None)) is not None:
+            # Warm the local fallback without spending a Cohere call.
+            local.predict([("startup check", "startup check")])
     with timed_stage("startup_graph"):
         get_knowledge_graph()
 

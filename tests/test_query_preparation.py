@@ -138,6 +138,15 @@ class QueryPreparationTests(unittest.TestCase):
             encoder.assert_called_once_with(["startup check"])
             graph.assert_called_once_with()
             self.assertEqual(reranker.rerank.call_count, int(provider == "flashrank"))
+        # With Cohere active, the local fallback model is warmed directly, not through Cohere.
+        local = Mock()
+        reranker = SimpleNamespace(provider="cohere", rerank=Mock(), sentence_transformers_client=local)
+        with patch.object(query_rag, "EMBEDDING_PROVIDER", "local"), patch.object(
+            query_rag, "get_local_embedding_function", return_value=Mock()
+        ), patch.object(query_rag, "get_reranker", return_value=reranker), patch.object(query_rag, "get_knowledge_graph"):
+            query_rag.warm_query_models()
+        reranker.rerank.assert_not_called()
+        local.predict.assert_called_once()
 
     def test_web_startup_prepares_models_before_accepting_queries(self):
         with patch.object(app, "collection", None), patch.object(app, "init_services", return_value=object()), patch.object(

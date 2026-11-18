@@ -114,6 +114,27 @@ class RelevanceScoreTests(unittest.TestCase):
         self.assertIsNone(result["reranker_provider"])
         self.assertEqual(result["relevance_score"], 0.0)
 
+    def test_cohere_failure_falls_back_to_local_cross_encoder(self):
+        reranker = make_reranker("cohere", 0.9)
+        reranker.cohere_client.rerank.side_effect = RuntimeError("Unavailable")
+        reranker.sentence_transformers_client = SimpleNamespace(predict=lambda pairs, activation_fct: [2.0])
+        result = reranker.rerank("query", [{"id": "a", "text": "text"}])[0]
+        self.assertEqual((result["score"], result["reranker_provider"]), (2.0, "sentence-transformers"))
+
+    def test_cohere_rate_limit_pauses_cohere_and_uses_the_local_model(self):
+        reranker = make_reranker("cohere", 0.9)
+        reranker.cohere_client.rerank.side_effect = RuntimeError("status_code: 429, Too Many Requests")
+        reranker.sentence_transformers_client = SimpleNamespace(predict=lambda pairs, activation_fct: [2.0])
+        with patch.dict(os.environ, {"COHERE_RERANK_MODEL": "rerank-test"}):
+            for _ in range(3):
+                self.assertEqual(reranker.rerank("q", [{"id": "a", "text": "t"}])[0]["reranker_provider"],
+                                 "sentence-transformers")
+        reranker.cohere_client.rerank.assert_called_once()
+        self.assertEqual(reranker.cohere_client.rerank.call_args.kwargs["model"], "rerank-test")
+        reranker.cohere_paused_until = 0.0
+        reranker.cohere_client.rerank.side_effect = None
+        self.assertEqual(reranker.rerank("q", [{"id": "a", "text": "t"}])[0]["reranker_provider"], "cohere")
+
     def test_live_sources_are_unscored_in_json_and_cli(self):
         _, sources = AcademicMCPClient().format_live_context([{
             "paper_id": "paper", "title": "Live paper", "summary": "Research abstract",
