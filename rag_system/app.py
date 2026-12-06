@@ -481,7 +481,8 @@ def get_graph_author(author_name: str):
 static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
 os.makedirs(static_dir, exist_ok=True)
 
-@app.get("/")
+# HEAD is accepted too: some link-preview fetchers check the page with HEAD first.
+@app.api_route("/", methods=["GET", "HEAD"])
 def read_root():
     index_file = os.path.join(static_dir, "index.html")
     if os.path.exists(index_file):
